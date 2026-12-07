@@ -1369,3 +1369,142 @@ grant execute on function wa_config_get(), wa_config_save(jsonb), wa_test(text, 
 -- every minute: read replies, then send what is due
 select cron.unschedule(jobid) from cron.job where jobname = 'zeta-wa-api';
 select cron.schedule('zeta-wa-api', '* * * * *', $$select public.wa_collect(); select public.wa_dispatch();$$);
+
+-- =====================================================================
+-- 18. Getgabs template list (copied from fix_06_getgabs_templates.sql)
+-- =====================================================================
+alter table wa_config add column if not exists tpl_url text;
+alter table wa_config add column if not exists tpl_method text not null default 'GET';
+alter table wa_config add column if not exists remote_templates jsonb;
+alter table wa_config add column if not exists remote_at timestamptz;
+alter table wa_config add column if not exists last_fetch bigint;
+alter table templates add column if not exists wa_lang text;
+
+create or replace function wa_config_get() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare cid uuid := my_clinic(); c wa_config%rowtype;
+begin
+  if cid is null then raise exception 'Clinic nahi mila'; end if;
+  select * into c from wa_config where clinic_id = cid;
+  return jsonb_build_object('provider', coalesce(c.provider, 'sheet'), 'api_url', c.api_url, 'campaign_id', c.campaign_id, 'lang', coalesce(c.lang, 'en'),
+    'body_tpl', coalesce(c.body_tpl, wa_default_body()), 'default_body', wa_default_body(), 'headers', coalesce(c.headers, '{"Content-Type":"application/json"}'::jsonb),
+    'has_key', coalesce(c.api_key, '') <> '', 'key_hint', case when coalesce(c.api_key, '') <> '' then '••••' || right(c.api_key, 4) end,
+    'tpl_url', c.tpl_url, 'tpl_method', coalesce(c.tpl_method, 'GET'), 'remote_templates', coalesce(c.remote_templates, '[]'::jsonb), 'remote_at', c.remote_at,
+    'last_test', c.last_test, 'updated_at', c.updated_at);
+end $$;
+
+create or replace function wa_config_save(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare cid uuid := wa_can_edit_();
+begin
+  if p ? 'body_tpl' and coalesce(p->>'body_tpl', '') <> '' then
+    begin perform replace(replace(p->>'body_tpl', '{{params}}', '[]'), '{{params_list}}', '[]')::jsonb;
+    exception when others then raise exception 'Request body sahi JSON nahi hai: %', sqlerrm; end;
+  end if;
+  insert into wa_config(clinic_id) values (cid) on conflict (clinic_id) do nothing;
+  update wa_config set
+    provider    = coalesce(nullif(p->>'provider', ''), provider),
+    api_url     = case when p ? 'api_url' then nullif(trim(p->>'api_url'), '') else api_url end,
+    api_key     = case when coalesce(trim(p->>'api_key'), '') <> '' then trim(p->>'api_key') else api_key end,
+    campaign_id = case when p ? 'campaign_id' then nullif(trim(p->>'campaign_id'), '') else campaign_id end,
+    lang        = coalesce(nullif(trim(p->>'lang'), ''), lang),
+    body_tpl    = case when p ? 'body_tpl' then nullif(p->>'body_tpl', '') else body_tpl end,
+    headers     = case when jsonb_typeof(p->'headers') = 'object' then p->'headers' else headers end,
+    tpl_url     = case when p ? 'tpl_url' then nullif(trim(p->>'tpl_url'), '') else tpl_url end,
+    tpl_method  = case when upper(p->>'tpl_method') in ('GET', 'POST') then upper(p->>'tpl_method') else tpl_method end,
+    remote_templates = case when jsonb_typeof(p->'remote_templates') = 'array' then p->'remote_templates' else remote_templates end,
+    remote_at   = case when jsonb_typeof(p->'remote_templates') = 'array' then now() else remote_at end,
+    updated_at  = now()
+  where clinic_id = cid;
+  return wa_config_get();
+end $$;
+
+-- ask Getgabs for the template list (api key goes as ?api_key=, api_key header and Bearer token)
+create or replace function wa_fetch_templates() returns bigint
+language plpgsql security definer set search_path = public as $$
+declare cid uuid := wa_can_edit_(); c wa_config%rowtype; rid bigint; hdr jsonb;
+begin
+  select * into c from wa_config where clinic_id = cid;
+  if coalesce(c.api_key, '') = '' then raise exception 'Pehle Getgabs API key save karein'; end if;
+  if coalesce(c.tpl_url, '') = '' then raise exception 'Pehle "Templates list URL" save karein'; end if;
+  hdr := coalesce(c.headers, '{}'::jsonb) || jsonb_build_object('Content-Type', 'application/json', 'api_key', c.api_key, 'Authorization', 'Bearer ' || c.api_key);
+  if c.tpl_method = 'POST' then
+    rid := net.http_post(url := c.tpl_url, body := jsonb_build_object('api_key', c.api_key), headers := hdr, timeout_milliseconds := 30000);
+  else
+    rid := net.http_get(url := c.tpl_url, params := jsonb_build_object('api_key', c.api_key), headers := hdr, timeout_milliseconds := 30000);
+  end if;
+  update wa_config set last_fetch = rid where clinic_id = cid;
+  return rid;
+end $$;
+
+create or replace function wa_fetch_result(p_req bigint) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare cid uuid := wa_can_edit_(); h record; k text;
+begin
+  if not exists (select 1 from wa_config where clinic_id = cid and last_fetch = p_req) then raise exception 'Ye request aapki nahi hai'; end if;
+  select status_code, content::text as content, error_msg, timed_out into h from net._http_response where id = p_req;
+  if not found then return jsonb_build_object('done', false); end if;
+  select api_key into k from wa_config where clinic_id = cid;
+  return jsonb_build_object('done', true, 'status', h.status_code, 'error', h.error_msg, 'timed_out', h.timed_out,
+    'content', replace(left(coalesce(h.content, ''), 400000), coalesce(nullif(k, ''), '§§'), '••••'));
+end $$;
+
+-- per-template language wins over the clinic default
+create or replace function wa_body_(c wa_config, t templates, mob text, nm text, v jsonb) returns jsonb
+language plpgsql stable set search_path = public as $$
+declare b text := coalesce(c.body_tpl, wa_default_body()); vals text[]; k text; val text;
+begin
+  vals := array[]::text[];
+  foreach k in array coalesce(t.wa_params, wa_default_params(t.key)) loop
+    val := coalesce(case when k = 'name' then coalesce(nullif(v->>'name', ''), nm) else v->>k end, '');
+    if val = '' then val := '-'; end if;
+    vals := vals || val;
+  end loop;
+  b := replace(b, '{{params}}', coalesce((select jsonb_agg(jsonb_build_object('type', 'text', 'text', x))::text from unnest(vals) x), '[]'));
+  b := replace(b, '{{params_list}}', coalesce((select jsonb_agg(x)::text from unnest(vals) x), '[]'));
+  for i in 1 .. coalesce(array_length(vals, 1), 0) loop b := replace(b, '{{' || i || '}}', wa_esc_(vals[i])); end loop;
+  b := replace(b, '{{api_key}}', wa_esc_(c.api_key));
+  b := replace(b, '{{campaign_id}}', wa_esc_(c.campaign_id));
+  b := replace(b, '{{template}}', wa_esc_(coalesce(nullif(t.wa_name, ''), t.key)));
+  b := replace(b, '{{lang}}', wa_esc_(coalesce(nullif(t.wa_lang, ''), c.lang)));
+  b := replace(b, '{{to}}', '91' || norm_mobile(mob));
+  b := replace(b, '{{to10}}', norm_mobile(mob));
+  b := replace(b, '{{name}}', wa_esc_(coalesce(nullif(v->>'name', ''), nm)));
+  return b::jsonb;
+end $$;
+
+-- send due messages of API clinics (runs every minute); no Getgabs template chosen = skip quietly
+create or replace function wa_dispatch(p_limit int default 60) returns int
+language plpgsql security definer set search_path = public as $$
+declare r record; n int := 0; rid bigint; hdr jsonb;
+begin
+  for r in
+    select m.id, m.to_mobile, m.to_name, m.vars, c as cfg, t as tpl
+    from message_queue m
+    join wa_config c on c.clinic_id = m.clinic_id and c.provider = 'getgabs_api'
+    left join templates t on t.clinic_id = m.clinic_id and t.key = m.template_key
+    where m.status = 'queued' and m.send_after <= now()
+    order by m.send_after
+    limit p_limit
+    for update of m skip locked
+  loop
+    if coalesce((r.cfg).api_url, '') = '' or coalesce((r.cfg).api_key, '') = '' then
+      update message_queue set status = 'failed', error = 'Getgabs API URL / key set nahi hai (Settings › WhatsApp)' where id = r.id; continue;
+    end if;
+    if (r.tpl).id is null or coalesce((r.tpl).wa_name, '') = '' then
+      update message_queue set status = 'cancelled', error = 'Is message ke liye Getgabs template chuna nahi gaya (Settings › WhatsApp)' where id = r.id; continue;
+    end if;
+    begin
+      hdr := coalesce((r.cfg).headers, '{}'::jsonb) || '{"Content-Type":"application/json"}'::jsonb;
+      rid := net.http_post(url := (r.cfg).api_url, body := wa_body_(r.cfg, r.tpl, r.to_mobile, r.to_name, r.vars), headers := hdr, timeout_milliseconds := 20000);
+      update message_queue set status = 'sending', picked_at = now(), req_id = rid where id = r.id;
+      n := n + 1;
+    exception when others then
+      update message_queue set status = 'failed', error = left('Request nahi bana: ' || sqlerrm, 300) where id = r.id;
+    end;
+  end loop;
+  return n;
+end $$;
+
+revoke all on function wa_body_(wa_config, templates, text, text, jsonb), wa_dispatch(int) from public, anon, authenticated;
+grant execute on function wa_fetch_templates(), wa_fetch_result(bigint) to authenticated;

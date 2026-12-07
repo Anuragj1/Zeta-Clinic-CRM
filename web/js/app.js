@@ -1297,6 +1297,109 @@
     });
   }
   var WA_KEYS = [['name', 'Naam'], ['date', 'Date'], ['time', 'Time'], ['branch', 'Branch'], ['map', 'Map link'], ['doctor', 'Doctor'], ['clinic', 'Clinic']];
+  /* ---- Getgabs template list: parse whatever shape the API returns ---- */
+  function waParseTemplates(txt) {
+    var j; try { j = typeof txt === 'string' ? JSON.parse(txt) : txt; } catch (e) { return null; }
+    var nameOf = function (o) { return o && typeof o === 'object' ? (o.name || o.template_name || o.templateName || o.element_name || o.elementName || o.title) : null; };
+    var found = null;
+    (function walk(x, d) {
+      if (found || d > 6 || !x || typeof x !== 'object') return;
+      if (Array.isArray(x)) { if (x.length && x.filter(nameOf).length >= Math.ceil(x.length / 2)) { found = x; return; } x.forEach(function (y) { walk(y, d + 1); }); return; }
+      Object.keys(x).forEach(function (k) { walk(x[k], d + 1); });
+    })(j, 0);
+    if (!found) return null;
+    return found.filter(nameOf).map(function (o) {
+      var comps = o.components || (o.template && o.template.components) || [], body = '', header = '', buttons = [];
+      if (typeof comps === 'string') { try { comps = JSON.parse(comps); } catch (e) { comps = []; } }
+      (Array.isArray(comps) ? comps : []).forEach(function (c) {
+        var t = String(c.type || '').toUpperCase();
+        if (t === 'BODY') body = c.text || body;
+        if (t === 'HEADER') header = c.format && c.format !== 'TEXT' ? '[' + c.format + ']' : (c.text || '');
+        if (t === 'BUTTONS') (c.buttons || []).forEach(function (b) { buttons.push(b.text || b.type); });
+      });
+      body = body || o.body || o.text || o.content || o.template_body || o.bodyText || o.data || '';
+      if (typeof body !== 'string') body = JSON.stringify(body);
+      var lang = o.language || o.language_code || o.languageCode || o.lang || '';
+      if (lang && typeof lang === 'object') lang = lang.code || lang.policy || '';
+      var vars = 0; (body.match(/\{\{\s*(\d+)\s*\}\}/g) || []).forEach(function (m) { vars = Math.max(vars, +m.replace(/\D/g, '')); });
+      return { name: String(nameOf(o)), status: String(o.status || o.template_status || o.templateStatus || '').toUpperCase(), lang: String(lang || ''), category: String(o.category || o.template_category || ''), body: body, header: header, buttons: buttons, vars: vars };
+    });
+  }
+  function waFillVars(body, n) { var s = esc(body || '(text nahi mila)'); return s.replace(/\{\{\s*(\d+)\s*\}\}/g, function (m, d) { return '<b class="wv">{{' + d + '}}</b>'; }).replace(/\n/g, '<br>'); }
+  function waFetch(btn, after) {
+    btn.disabled = true; var old = btn.innerHTML; btn.textContent = 'Getgabs se la rahe hain…';
+    var done = function () { btn.disabled = false; btn.innerHTML = old; };
+    DB.rpc('wa_fetch_templates').then(function (rid) {
+      var n = 0;
+      (function poll() {
+        DB.rpc('wa_fetch_result', { p_req: rid }).then(function (x) {
+          if (!x.done) { if (++n > 20) { done(); toast('Getgabs se 40 sec mein jawab nahi aaya', true); return; } setTimeout(poll, 2000); return; }
+          var list = x.status >= 200 && x.status < 300 ? waParseTemplates(x.content) : null;
+          if (!list) { done(); after(null, x); return; }
+          DB.rpc('wa_config_save', { p: { remote_templates: list } }).then(function () { done(); toast(list.length + ' templates Getgabs se aa gaye ✓'); after(list, x); }).catch(function (e) { done(); toast(errMsg(e), true); });
+        }).catch(function (e) { done(); toast(errMsg(e), true); });
+      })();
+    }).catch(function (e) { done(); toast(errMsg(e), true); });
+  }
+  var WA_WHEN = { lead_welcome: 'Nayi lead aate hi', appt_confirm: 'Appointment book hote hi (online booking bhi)', appt_1day: 'Appointment se 1 din pehle', appt_2hr: 'Appointment se 2 ghante pehle', followup_1day: 'Follow-up se 1 din pehle', appt_missed: 'No-show mark karne par' };
+  function waVarSel(i, cur, ro) { return '<label class="wvs"><b>{{' + i + '}}</b><select class="inp wvar"' + (ro ? ' disabled' : '') + '>' + WA_KEYS.map(function (k) { return '<option value="' + k[0] + '"' + (k[0] === cur ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label>'; }
+  function waRowBody(t, r, ro) {
+    var cur = t.wa_params && t.wa_params.length ? t.wa_params : (WA_SAMPLE[t.key] || [0, ['name']])[1];
+    if (!r) return '';
+    var vs = ''; for (var i = 1; i <= r.vars; i++) vs += waVarSel(i, cur[i - 1] || WA_KEYS[Math.min(i - 1, WA_KEYS.length - 1)][0], ro);
+    return '<div class="wabub">' + (r.header ? '<div class="muted" style="font-size:12px">' + esc(r.header) + '</div>' : '') + waFillVars(r.body) + (r.buttons.length ? '<div class="wbtns">' + r.buttons.map(function (b) { return '<span>' + esc(b) + '</span>'; }).join('') + '</div>' : '') + '</div>' +
+      (r.vars ? '<div class="wvars">' + vs + '</div>' : '<div class="muted" style="font-size:12.5px">Is template mein koi variable nahi hai.</div>') +
+      (/\[(IMAGE|VIDEO|DOCUMENT)\]/.test(r.header) ? '<div class="warn" style="margin-top:8px">Is template ke header mein media hai — abhi CRM sirf text variables bhejta hai. Text header wala template chuno ya mujhe batao.</div>' : '');
+  }
+  function waMapHtml(tpl, remote, ro) {
+    var ok = remote.filter(function (r) { return !r.status || /APPROV|ACTIVE|ENABLE/.test(r.status); }), other = remote.filter(function (r) { return ok.indexOf(r) < 0; });
+    if (!remote.length) {
+      return '<div class="info">Templates abhi nahi aaye. Upar URL daal kar <b>"Getgabs se templates laao"</b> dabao. Tab tak naam haath se bhi likh sakte ho:</div>' +
+        '<div class="maplist mt">' + tpl.map(function (t) { var cur = t.wa_params && t.wa_params.length ? t.wa_params : (WA_SAMPLE[t.key] || [0, ['name']])[1];
+          return '<div class="maprow" data-k="' + esc(t.key) + '"><div class="mrh"><div><b>' + esc(t.name) + '</b><small>' + esc(WA_WHEN[t.key] || '') + '</small></div><label class="sw"><input type="checkbox" class="waa"' + (t.active !== false ? ' checked' : '') + (ro ? ' disabled' : '') + '><span></span></label></div>' +
+            '<input class="inp wan" value="' + esc(t.wa_name || '') + '" placeholder="Getgabs template ka exact naam"' + (ro ? ' disabled' : '') + '><div class="wvars">' + cur.map(function (k, i) { return waVarSel(i + 1, k, ro); }).join('') + '</div></div>'; }).join('') + '</div>';
+    }
+    var used = {}; tpl.forEach(function (t) { if (t.wa_name) (used[t.wa_name] = used[t.wa_name] || []).push(t.name); });
+    return '<h4 style="margin:6px 0 10px">Har CRM message ke liye Getgabs template chuno</h4><div class="maplist">' + tpl.map(function (t) {
+      var r = remote.filter(function (x) { return x.name === t.wa_name; })[0];
+      return '<div class="maprow" data-k="' + esc(t.key) + '"><div class="mrh"><div><b>' + esc(t.name) + '</b><small>' + esc(WA_WHEN[t.key] || '') + '</small></div><label class="sw" title="Chalu / band"><input type="checkbox" class="waa"' + (t.active !== false && t.wa_name ? ' checked' : '') + (ro ? ' disabled' : '') + '><span></span></label></div>' +
+        '<select class="inp wsel"' + (ro ? ' disabled' : '') + '><option value="">— Ye message mat bhejo —</option>' +
+        (ok.length ? '<optgroup label="Approved">' + ok.map(function (x) { return '<option value="' + esc(x.name) + '"' + (x.name === t.wa_name ? ' selected' : '') + '>' + esc(x.name + (x.lang ? ' • ' + x.lang : '')) + '</option>'; }).join('') + '</optgroup>' : '') +
+        (other.length ? '<optgroup label="Approve nahi hue">' + other.map(function (x) { return '<option value="' + esc(x.name) + '"' + (x.name === t.wa_name ? ' selected' : '') + '>' + esc(x.name + ' (' + x.status + ')') + '</option>'; }).join('') + '</optgroup>' : '') +
+        (t.wa_name && !r ? '<option value="' + esc(t.wa_name) + '" selected>' + esc(t.wa_name) + ' (Getgabs list mein nahi)</option>' : '') + '</select>' +
+        '<div class="mrb">' + waRowBody(t, r, ro) + '</div></div>';
+    }).join('') + '</div>' +
+      '<h4 style="margin:22px 0 10px">Aapke Getgabs templates (' + remote.length + ')</h4><div class="tplgrid">' + remote.map(function (r) {
+        return '<div class="tplc"><div class="tplh"><b style="word-break:break-all">' + esc(r.name) + '</b>' + pill(r.status || '—', /APPROV|ACTIVE/.test(r.status) ? 'green' : /REJECT|DISABL|PAUSE/.test(r.status) ? 'red' : 'amber') + '</div><div class="muted" style="font-size:12px">' + esc([r.lang, r.category, r.vars ? r.vars + ' variables' : ''].filter(Boolean).join(' • ')) + '</div>' +
+          '<div class="wabub">' + (r.header ? '<div class="muted" style="font-size:12px">' + esc(r.header) + '</div>' : '') + waFillVars(r.body) + (r.buttons.length ? '<div class="wbtns">' + r.buttons.map(function (b) { return '<span>' + esc(b) + '</span>'; }).join('') + '</div>' : '') + '</div>' +
+          (used[r.name] ? '<div class="pill teal" style="align-self:flex-start">Use: ' + esc(used[r.name].join(', ')) + '</div>' : '') + '</div>';
+      }).join('') + '</div>';
+  }
+  function waMapBind(remote) {
+    $$('#gMap .maprow').forEach(function (row) {
+      var t = S.templates.filter(function (x) { return x.key === row.dataset.k; })[0]; if (!t) return;
+      var save = function () {
+        var sel = $('.wsel', row), nameIn = $('.wan', row), name = sel ? sel.value : nameIn.value.trim(), r = remote.filter(function (x) { return x.name === name; })[0];
+        var ps = $$('.wvar', row).map(function (s) { return s.value; });
+        var on = $('.waa', row);
+        if (sel && !name) on.checked = false;
+        if (sel && name && this === sel) on.checked = true;
+        var patch = { wa_name: name || null, wa_params: ps.length ? ps : null, active: on.checked };
+        if (r && r.lang) patch.wa_lang = r.lang;
+        DB.upd('templates', t.id, patch).then(function () { Object.assign(t, patch); toast(t.name + ': ' + (name ? (patch.active ? name + ' ✓' : 'band') : 'nahi jayega')); }).catch(function (e) { toast(errMsg(e), true); });
+      };
+      var sel = $('.wsel', row);
+      if (sel) sel.onchange = function () {
+        var r = remote.filter(function (x) { return x.name === sel.value; })[0];
+        $('.mrb', row).innerHTML = waRowBody(Object.assign({}, t, { wa_params: null }), r, false);
+        $$('.wvar', row).forEach(function (s) { s.onchange = save; });
+        save.call(sel);
+      };
+      var nm = $('.wan', row); if (nm) nm.onchange = save;
+      $('.waa', row).onchange = save;
+      $$('.wvar', row).forEach(function (s) { s.onchange = save; });
+    });
+  }
   function setWhatsapp() {
     var c = S.clinic, since = new Date(Date.now() - 7 * 864e5).toISOString();
     return Promise.all([
@@ -1352,15 +1455,11 @@
         '<textarea class="inp mono" id="gBody" rows="16"' + (ro ? ' disabled' : '') + '>' + esc(cfg.body_tpl || cfg.default_body) + '</textarea><div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="gBodyDef"' + (ro ? ' disabled' : '') + '>Default body wapas lao</button></div>' +
         '<label class="lbl mt">Extra headers (JSON)</label><input class="inp mono" id="gHdr" value="' + esc(JSON.stringify(cfg.headers || {})) + '"' + (ro ? ' disabled' : '') + '></details>' +
         '<button class="btn pri mt" id="gSave"' + (ro ? ' disabled' : '') + '>Save</button>') +
-      step(2, 'Har template ka Getgabs naam', '<p>Getgabs mein jo template <b>approve</b> hua hai uska exact naam likho (jaise <code>appointment_confirm</code>). Variables ka order wahi rakho jo template mein {{1}}, {{2}}… hai. Jis template ka naam khaali hoga woh message nahi jayega.</p>' +
-        '<div class="tblwrap"><table class="tbl watbl"><thead><tr><th>CRM message</th><th>Getgabs template naam</th><th>Variables ({{1}}, {{2}} …)</th><th>Chalu</th></tr></thead><tbody>' +
-        tpl.map(function (t) {
-          var ps = (t.wa_params && t.wa_params.length ? t.wa_params : (WA_SAMPLE[t.key] || [0, ['name']])[1]);
-          return '<tr data-k="' + esc(t.key) + '"><td><b>' + esc(t.name) + '</b>' + (WA_SAMPLE[t.key] ? '<br><button class="btn sm ghost" data-copy="' + esc(WA_SAMPLE[t.key][0]) + '">' + ic('copy') + 'Ready text</button>' : '') + '</td>' +
-            '<td><input class="inp wan" value="' + esc(t.wa_name || '') + '" placeholder="approved_template_name"' + (ro ? ' disabled' : '') + '></td>' +
-            '<td><input class="inp wap" value="' + esc(ps.join(', ')) + '"' + (ro ? ' disabled' : '') + '><div class="hint">' + ps.map(function (k, i) { return '{{' + (i + 1) + '}}=' + ((WA_KEYS.filter(function (x) { return x[0] === k; })[0] || [k, k])[1]); }).join(' • ') + '</div></td>' +
-            '<td><label class="sw"><input type="checkbox" class="waa"' + (t.active !== false ? ' checked' : '') + (ro ? ' disabled' : '') + '><span></span></label></td></tr>';
-        }).join('') + '</tbody></table></div><p class="muted">Variables mein ye likh sakte ho: ' + WA_KEYS.map(function (x) { return '<code>' + x[0] + '</code>'; }).join(' ') + ' (comma se alag). Har badlav apne aap save hota hai.</p>') +
+      step(2, 'Getgabs ke templates yahan laao', '<p>Neeche button dabao — Getgabs mein jo bhi templates bane hain (flows wale bhi) sab yahan aa jayenge. Phir har CRM message ke liye apna Getgabs template chuno.</p>' +
+        '<div class="frow"><div class="fld"><label>Templates list URL</label><input class="inp" id="gTplUrl" value="' + esc(cfg.tpl_url || '') + '" placeholder="https://app.getgabs.com/…"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs Postman docs › <b>Template Management</b> › templates list / get templates wala URL</div></div>' +
+        '<div class="fld"><label>Method</label><select class="inp" id="gTplM"' + (ro ? ' disabled' : '') + '><option' + (cfg.tpl_method !== 'POST' ? ' selected' : '') + '>GET</option><option' + (cfg.tpl_method === 'POST' ? ' selected' : '') + '>POST</option></select><div class="hint">Docs mein jo likha ho</div></div></div>' +
+        '<button class="btn pri" id="gFetch"' + (ro ? ' disabled' : '') + '>' + ic('download') + 'Getgabs se templates laao</button>' + (cfg.remote_at ? ' <span class="muted">Aakhri baar: ' + esc(ago(cfg.remote_at)) + ' • ' + (cfg.remote_templates || []).length + ' templates</span>' : '') + '<div id="gFetchOut" class="mt"></div>' +
+        '<div id="gMap" class="mt">' + waMapHtml(tpl, cfg.remote_templates || [], ro) + '</div>') +
       step(3, 'Test karo', '<p>Apna number daalo aur template chuno. Ye turant Getgabs API ko bhejega aur Getgabs ka asli jawab neeche dikhayega.</p><div class="frow" style="align-items:end"><div class="fld"><label>Mobile</label><input class="inp" id="gMob" inputmode="numeric" placeholder="10 digit"></div><div class="fld"><label>Template</label><select class="inp" id="gTpl">' + (function () { var f = (tpl.filter(function (t) { return t.wa_name; })[0] || {}).key; return tpl.map(function (t) { return '<option value="' + esc(t.key) + '"' + (t.key === f ? ' selected' : '') + '>' + esc(t.name) + (t.wa_name ? '' : ' (naam baaki)') + '</option>'; }).join(''); })() + '</select></div></div><button class="btn pri" id="gTest"' + (ro ? ' disabled' : '') + '>' + ic('wa') + 'Test bhejo</button><div id="gTestOut" class="mt"></div>') +
       (active === 'getgabs_api' ? '<div class="wstep"><div class="wn">✓</div><div class="wb"><h4>Chalu hai</h4><p class="muted">Wapas Sheet par jana ho: <button class="btn sm" id="waOnSheet"' + (ro ? ' disabled' : '') + '>Google Sheet par wapas</button></p></div></div>' :
         step(4, 'Chalu karo', '<p>Test mein WhatsApp aa gaya? To ab chalu karo — iske baad saare confirm, reminder aur follow-up messages seedha API se jayenge (Sheet bridge apne aap ruk jayega).</p><button class="btn pri" id="waOnApi2"' + (ro ? ' disabled' : '') + '>Getgabs API chalu karo</button>')) +
@@ -1373,22 +1472,26 @@
       var hdr; try { hdr = JSON.parse($('#gHdr').value || '{}'); } catch (e) { toast('Headers sahi JSON nahi hain', true); return; }
       var url = $('#gUrl').value.trim();
       if (url && !/^https:\/\//.test(url)) { toast('URL https:// se shuru hona chahiye', true); return; }
-      var p = { api_url: url, campaign_id: $('#gCamp').value.trim(), lang: $('#gLang').value.trim() || 'en', body_tpl: $('#gBody').value, headers: hdr };
+      var p = { api_url: url, tpl_url: $('#gTplUrl').value.trim(), tpl_method: $('#gTplM').value, campaign_id: $('#gCamp').value.trim(), lang: $('#gLang').value.trim() || 'en', body_tpl: $('#gBody').value, headers: hdr };
       var k = $('#gKey').value.trim(); if (k) p.api_key = k;
       var b = this; b.disabled = true;
       DB.rpc('wa_config_save', { p: p }).then(function () { toast('Getgabs settings save ✓'); setWhatsapp(); }).catch(function (e) { b.disabled = false; toast(errMsg(e), true); });
     };
-    $$('.watbl tr[data-k]').forEach(function (tr) {
-      var t = S.templates.filter(function (x) { return x.key === tr.dataset.k; })[0]; if (!t) return;
-      var save = function () {
-        var ps = $('.wap', tr).value.split(/[,\s]+/).map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
-        var bad = ps.filter(function (k) { return !WA_KEYS.some(function (x) { return x[0] === k; }); });
-        if (bad.length) { toast('Ye variable nahi hai: ' + bad.join(', '), true); return; }
-        var patch = { wa_name: $('.wan', tr).value.trim() || null, wa_params: ps.length ? ps : null, active: $('.waa', tr).checked };
-        DB.upd('templates', t.id, patch).then(function () { Object.assign(t, patch); $('.hint', tr).textContent = ps.map(function (k, i) { return '{{' + (i + 1) + '}}=' + WA_KEYS.filter(function (x) { return x[0] === k; })[0][1]; }).join(' • '); toast(t.name + ': save ✓'); }).catch(function (e) { toast(errMsg(e), true); });
-      };
-      $('.wan', tr).onchange = save; $('.wap', tr).onchange = save; $('.waa', tr).onchange = save;
-    });
+    waMapBind(cfg.remote_templates || []);
+    $('#gFetch').onclick = function () {
+      var url = $('#gTplUrl').value.trim(), btn = this;
+      if (!/^https:\/\//.test(url)) { toast('Templates list URL (https://…) daalo', true); return; }
+      if (!cfg.has_key && !$('#gKey').value.trim()) { toast('Pehle API key daalo', true); return; }
+      var p = { tpl_url: url, tpl_method: $('#gTplM').value }; var k = $('#gKey').value.trim(); if (k) p.api_key = k;
+      DB.rpc('wa_config_save', { p: p }).then(function (c2) {
+        cfg.has_key = c2.has_key;
+        waFetch(btn, function (list, x) {
+          if (!list) { $('#gFetchOut').innerHTML = '<div class="warn"><b>Templates samajh nahi aaye' + (x.status ? ' (HTTP ' + x.status + ')' : '') + '.</b> URL / method check karo. Getgabs ka jawab:</div><pre class="code" style="white-space:pre-wrap;max-height:260px;overflow:auto">' + esc((x.content || x.error || '(khaali)').slice(0, 3000)) + '</pre>'; return; }
+          cfg.remote_templates = list; cfg.remote_at = new Date().toISOString(); $('#gFetchOut').innerHTML = '';
+          $('#gMap').innerHTML = waMapHtml(tpl, list, ro); waMapBind(list);
+        });
+      }).catch(function (e) { toast(errMsg(e), true); });
+    };
     var mob = $('#gMob'); mob.addEventListener('input', function () { var v = cleanMob(mob.value); if (v !== mob.value) mob.value = v; });
     $('#gTest').onclick = function () {
       var m = cleanMob(mob.value), b = this, out = $('#gTestOut');

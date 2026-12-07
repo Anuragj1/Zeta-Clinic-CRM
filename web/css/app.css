@@ -349,3 +349,14 @@ textarea.mono{line-height:1.45}
 .watbl td{vertical-align:top}.watbl .inp{min-width:170px}
 .wb code,.adv code,.muted code{background:#eef3f2;border-radius:5px;padding:1px 5px;font-size:12px}
 pre.code{margin:0}
+.maplist{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.maprow{border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:9px;background:#fff}
+.mrh{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.mrh small{display:block;color:var(--muted);font-size:12px}
+.mrb{display:flex;flex-direction:column;gap:8px}
+.wvars{display:flex;flex-wrap:wrap;gap:6px}
+.wvs{display:inline-flex;align-items:center;gap:5px;background:#f1f5f4;border-radius:9px;padding:3px 3px 3px 8px;font-size:12px}
+.wvs .inp{width:auto;padding:4px 6px;font-size:12.5px;border-radius:7px}
+b.wv{background:#c9ecd9;border-radius:4px;padding:0 3px;font-weight:700}
+.wbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.wbtns span{background:#fff;border:1px solid #cfe5e0;color:#0f766e;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:600}
