@@ -104,3 +104,10 @@ Demo dekhne ke liye (bina login, sample data): app link ke aage `?demo=1` lagao.
 
 ## Upcoming
 Payments / UPI link, pharmacy, lab, EMR / prescription, patient app, Getgabs API direct, Meta WhatsApp Cloud API.
+
+## Calendar + Online booking (v3)
+1. Supabase → SQL Editor mein `supabase/fix_04_calendar.sql` (ya `7_calendar.sql`) run karein — ek baar.
+2. App → **Settings › Calendar & booking**: slot (default 30 min), har branch ki timings, lunch break set karein.
+3. Wahi se **booking link** copy karein (`book.html?c=<code>`) — Instagram bio / Google profile / WhatsApp par daalein.
+4. Patient link kholke khali slot book karega → Calendar mein "Online" tag ke saath dikhega, Leads CRM mein "Online booking" source, aur confirm WhatsApp apne aap.
+5. Chhutti / doctor leave: **Calendar › Time block**.

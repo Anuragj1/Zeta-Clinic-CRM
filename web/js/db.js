@@ -67,7 +67,7 @@
   /* ------------------------------ DEMO ------------------------------ */
   function Demo() {
     var S = { clinics: [], branches: [], doctors: [], profiles: [], invites: [], patients: [], appointments: [], followups: [],
-      tracked_numbers: [], leads: [], lead_events: [], templates: [], message_queue: [], admin_payments: [], admin_audit: [], announcements: [] };
+      tracked_numbers: [], leads: [], lead_events: [], templates: [], message_queue: [], admin_payments: [], admin_audit: [], announcements: [], blocks: [] };
     var user = null;
     function now() { return new Date().toISOString(); }
     function day(n, hh, mm) { var d = new Date(); d.setDate(d.getDate() + n); d.setHours(hh || 0, mm || 0, 0, 0); return d.toISOString(); }
@@ -76,11 +76,12 @@
 
     function seed() {
       var c = add('clinics', { name: 'Dr. A K Patidar Clinic', phone: '9826012345', city: 'Indore', plan: 'pro', active: true, licence_until: null,
-        settings: { remind_day_before: true, remind_2hr: true, send_hour: 10, appt_confirm: true, lead_welcome: true, followup_reminder: true },
-        webhook_key: 'demo-webhook-key', bridge_key: 'demo-bridge-key' });
-      var b1 = add('branches', { clinic_id: c.id, name: 'Indore - Mahalaxmi Nagar', address: '486, MR-1 Road', map_link: 'https://maps.app.goo.gl/CcUDKX5RbrCPKrRg6', timings: '10 AM - 8 PM', active: true, sort: 1 });
-      var b2 = add('branches', { clinic_id: c.id, name: 'Sapna Sangeeta - Indore', address: 'Sapna Sangeeta Road', map_link: 'https://maps.app.goo.gl/ze3TsUPptKTkRSNR9', timings: '11 AM - 7 PM', active: true, sort: 2 });
-      var b3 = add('branches', { clinic_id: c.id, name: 'Ujjain - Ashok Nagar', address: 'Ashok Nagar', map_link: 'https://maps.app.goo.gl/attVcNjWgVgX88aR6', timings: '10 AM - 2 PM', active: true, sort: 3 });
+        settings: { slot_minutes: 30, slot_capacity: 1, book_days: 14, book_lead_minutes: 60, remind_day_before: true, remind_2hr: true, send_hour: 10, appt_confirm: true, lead_welcome: true, followup_reminder: true },
+        webhook_key: 'demo-webhook-key', bridge_key: 'demo-bridge-key', booking_slug: 'demo', booking_enabled: true });
+      var H = function (o, c2, sun) { var x = { 0: sun || null }; for (var k = 1; k <= 6; k++) x[k] = [o, c2]; return x; };
+      var b1 = add('branches', { clinic_id: c.id, name: 'Indore - Mahalaxmi Nagar', address: '486, MR-1 Road', map_link: 'https://maps.app.goo.gl/CcUDKX5RbrCPKrRg6', timings: '10 AM - 8 PM', active: true, sort: 1, hours: H('10:00', '20:00'), break_from: '13:30', break_to: '14:30' });
+      var b2 = add('branches', { clinic_id: c.id, name: 'Sapna Sangeeta - Indore', address: 'Sapna Sangeeta Road', map_link: 'https://maps.app.goo.gl/ze3TsUPptKTkRSNR9', timings: '11 AM - 7 PM', active: true, sort: 2, hours: H('11:00', '19:00') });
+      var b3 = add('branches', { clinic_id: c.id, name: 'Ujjain - Ashok Nagar', address: 'Ashok Nagar', map_link: 'https://maps.app.goo.gl/attVcNjWgVgX88aR6', timings: '10 AM - 2 PM', active: true, sort: 3, hours: H('10:00', '14:00', ['10:00', '13:00']) });
       var d1 = add('doctors', { clinic_id: c.id, name: 'Dr. A K Patidar', speciality: 'Homeopathy', branch_id: null, default_followup_days: 15, slot_minutes: 15, active: true });
       var d2 = add('doctors', { clinic_id: c.id, name: 'Dr. Neha Joshi', speciality: 'Physiotherapy', branch_id: b2.id, default_followup_days: 7, slot_minutes: 15, active: true });
       user = { id: 'demo-user', email: 'owner@demo.in' };
@@ -101,6 +102,21 @@
         var st = t[0] < 0 ? (i % 2 ? 'done' : 'no_show') : (t[0] === 0 && t[1] < 12 ? 'done' : 'booked');
         add('appointments', { clinic_id: c.id, branch_id: bs[i % 3].id, doctor_id: i % 4 === 3 ? d2.id : d1.id, patient_id: ps[i].id, starts_at: day(t[0], t[1], t[2]), duration_min: 15, status: st, reason: ['Back pain', 'Cervical', 'Sciatica', 'Knee pain', 'Follow-up'][i % 5] });
       });
+      // history for charts + calendar (deterministic)
+      var rnd = (function () { var s = 7; return function () { s = (s * 9301 + 49297) % 233280; return s / 233280; }; })();
+      var more = ['Kiran Bai', 'Sanjay Patel', 'Lata Mishra', 'Vinod Yadav', 'Asha Kumari', 'Pankaj Soni', 'Rekha Jain', 'Sunil Verma', 'Nisha Gupta', 'Hemant Rao'];
+      for (var dd = -27; dd <= 9; dd++) {
+        var cntD = Math.round(2 + rnd() * 5 + (dd > -3 && dd < 3 ? 2 : 0));
+        for (var j = 0; j < cntD; j++) {
+          var bi = Math.floor(rnd() * 3), br = bs[bi], hrs = [10, 10.5, 11, 11.5, 12, 12.5, 15, 16, 16.5, 17, 17.5, 18, 18.5, 19], hh = bi === 2 ? [10, 10.5, 11, 11.5, 12, 13][Math.floor(rnd() * 6)] : bi === 1 ? hrs.filter(function (x) { return x >= 11 && x < 19; })[Math.floor(rnd() * 11)] : hrs[Math.floor(rnd() * hrs.length)];
+          var dt = new Date(); dt.setDate(dt.getDate() + dd); if (dt.getDay() === 0 && bi !== 2) continue;
+          var pi = Math.floor(rnd() * ps.length), stt = dd < 0 ? (rnd() < 0.82 ? 'done' : rnd() < 0.7 ? 'no_show' : 'cancelled') : dd === 0 ? 'booked' : 'booked';
+          var pat = rnd() < 0.35 ? add('patients', { clinic_id: c.id, code: 'PT-' + ('000' + (S.patients.length + 1)).slice(-4), name: more[Math.floor(rnd() * more.length)], mobile: '96' + String(10000000 + Math.floor(rnd() * 89999999)), branch_id: br.id, source: ['facebook', 'walkin', 'instagram', 'google', 'website'][Math.floor(rnd() * 5)], created_at: day(Math.min(dd, 0), 9) }) : ps[pi];
+          add('appointments', { clinic_id: c.id, branch_id: br.id, doctor_id: bi === 1 && rnd() < 0.6 ? d2.id : d1.id, patient_id: pat.id, starts_at: day(dd, Math.floor(hh), hh % 1 ? 30 : 0), duration_min: 30, status: stt, reason: ['Back pain', 'Cervical', 'Sciatica', 'Knee pain', 'Follow-up', 'Migraine'][Math.floor(rnd() * 6)], source: rnd() < 0.22 ? 'online' : 'staff', created_at: day(Math.min(dd, 0) - 1, 10) });
+        }
+        if (dd <= 0) for (var k2 = 0; k2 < Math.round(rnd() * 4); k2++) add('leads', { clinic_id: c.id, branch_id: bs[k2 % 3].id, name: more[Math.floor(rnd() * more.length)], mobile: '95' + String(10000000 + Math.floor(rnd() * 89999999)), source: ['facebook', 'instagram', 'google', 'call', 'website', 'facebook'][Math.floor(rnd() * 6)], stage: ['new', 'contacted', 'interested', 'booked', 'visited', 'lost', 'visited'][Math.floor(rnd() * 7)], contacts: 1, last_activity_at: day(dd, 12), created_at: day(dd, 9 + k2 * 2) });
+      }
+      add('blocks', { clinic_id: c.id, branch_id: b2.id, doctor_id: null, starts_at: day(1, 15, 0), ends_at: day(1, 17, 0), title: 'Meeting' });
       add('followups', { clinic_id: c.id, patient_id: ps[6].id, branch_id: b1.id, doctor_id: d1.id, due_date: ymd(1), every_days: 7, status: 'pending', note: 'Sugar check' });
       add('followups', { clinic_id: c.id, patient_id: ps[7].id, branch_id: b3.id, doctor_id: d1.id, due_date: ymd(0), every_days: 15, status: 'pending', note: '' });
       add('followups', { clinic_id: c.id, patient_id: ps[2].id, branch_id: b2.id, doctor_id: d2.id, due_date: ymd(-2), every_days: null, status: 'pending', note: 'Physio review' });
@@ -197,6 +213,27 @@
       capture_lead: function (a) { return upsertLead(a.p_mobile, a.p_name, (a.p_source || 'other').toLowerCase(), a.p_campaign, null, null, 'form', 'Form: ' + (a.p_campaign || a.p_source)); },
       invite_staff: function (a) { add('invites', { clinic_id: S.clinics[0].id, email: a.p_email, full_name: a.p_name, role: a.p_role, branch_id: a.p_branch }); return null; },
       create_my_clinic: function () { return S.clinics[0].id; },
+      public_booking_info: function (a) {
+        var c = S.clinics.filter(function (x) { return x.booking_slug === a.p_slug; })[0];
+        if (!c || c.booking_enabled === false) return { ok: false, message: 'Online booking abhi band hai. Clinic ko call karein.' };
+        return { ok: true, clinic: c.name, phone: c.phone, city: c.city, settings: slotSet(c),
+          branches: S.branches.filter(function (b) { return b.clinic_id === c.id && b.active; }).map(function (b) { return { id: b.id, name: b.name, address: b.address, map: b.map_link, hours: b.hours, 'break': b.break_from ? [b.break_from, b.break_to] : null }; }),
+          doctors: S.doctors.filter(function (d) { return d.clinic_id === c.id && d.active; }).map(function (d) { return { id: d.id, name: d.name, speciality: d.speciality, branch_id: d.branch_id }; }) };
+      },
+      public_slots: function (a) {
+        var c = S.clinics.filter(function (x) { return x.booking_slug === a.p_slug; })[0]; if (!c) return [];
+        var st = slotSet(c); if (a.p_date < ymd(0) || a.p_date > ymd(st.days)) return [];
+        return daySlots(c, a.p_branch, a.p_doctor, a.p_date).filter(function (s) { return !s.blocked && !s.past && s.booked < st.capacity; }).map(function (s) { return s.t; });
+      },
+      public_book: function (a) {
+        var c = S.clinics.filter(function (x) { return x.booking_slug === a.p_slug; })[0], mob = norm(a.p_mobile);
+        if (!/^[6-9]\d{9}$/.test(mob)) return { ok: false, message: 'Sahi 10 digit mobile number daalein.' };
+        if (RPC.public_slots(a).indexOf(a.p_time) < 0) return { ok: false, message: 'Ye time ab available nahi hai. Dusra time chunein.' };
+        var p = S.patients.filter(function (x) { return x.mobile === mob; })[0] || ins('patients', { clinic_id: c.id, name: a.p_name, mobile: mob, branch_id: a.p_branch, source: 'website' });
+        var ap = ins('appointments', { clinic_id: c.id, branch_id: a.p_branch, doctor_id: a.p_doctor, patient_id: p.id, starts_at: new Date(a.p_date + 'T' + a.p_time + ':00').toISOString(), duration_min: slotSet(c).slot, status: 'booked', reason: a.p_note || null, source: 'online' });
+        var b = find('branches', a.p_branch), d = new Date(a.p_date + 'T' + a.p_time + ':00'), M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], hh = d.getHours();
+        return { ok: true, id: ap.id, date: ('0' + d.getDate()).slice(-2) + '-' + M[d.getMonth()] + '-' + d.getFullYear(), time: ('0' + (hh % 12 || 12)).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ' ' + (hh >= 12 ? 'PM' : 'AM'), branch: b.name, map: b.map_link, address: b.address };
+      },
       admin_overview: function () {
         var since = new Date(Date.now() - 30 * 86400000).toISOString();
         return S.clinics.map(function (c) {
@@ -230,6 +267,19 @@
         return c.id;
       }
     };
+    function slotSet(c) { var s = c.settings || {}; return { slot: s.slot_minutes || 30, capacity: s.slot_capacity || 1, days: s.book_days || 14, lead_min: s.book_lead_minutes == null ? 60 : s.book_lead_minutes }; }
+    function tm(x) { var p = String(x).split(':'); return +p[0] * 60 + +p[1]; }
+    function daySlots(c, bid, did, date) {
+      var b = find('branches', bid), st = slotSet(c), out = []; if (!b) return out;
+      var h = (b.hours || {})[String(new Date(date + 'T00:00:00').getDay())]; if (!h) return out;
+      for (var m = tm(h[0]); m + st.slot <= tm(h[1]); m += st.slot) {
+        var s = new Date(date + 'T00:00:00'); s.setMinutes(m); var e = new Date(s.getTime() + st.slot * 60000);
+        var booked = S.appointments.filter(function (a) { var as = new Date(a.starts_at); return a.branch_id === bid && a.status !== 'cancelled' && (!did || !a.doctor_id || a.doctor_id === did) && as < e && new Date(as.getTime() + (a.duration_min || 15) * 60000) > s; }).length;
+        var blocked = (b.break_from && m < tm(b.break_to) && m + st.slot > tm(b.break_from)) || S.blocks.some(function (x) { return (!x.branch_id || x.branch_id === bid) && (!x.doctor_id || !did || x.doctor_id === did) && new Date(x.starts_at) < e && new Date(x.ends_at) > s; });
+        out.push({ t: ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2), booked: booked, blocked: !!blocked, past: s.getTime() < Date.now() + st.lead_min * 60000 });
+      }
+      return out;
+    }
     function audit(action, target) { add('admin_audit', { actor: 'demo-user', actor_email: 'owner@demo.in', action: action, target: target, detail: '' }); }
     function P(fn) { return new Promise(function (res, rej) { setTimeout(function () { try { res(fn()); } catch (e) { rej(e); } }, 90); }); }
     return {

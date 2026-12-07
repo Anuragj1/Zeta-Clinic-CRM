@@ -52,11 +52,13 @@
     left: '<path d="M15 18l-6-6 6-6"/>', right: '<path d="M9 18l6-6-6-6"/>',
     check: '<path d="M5 12l5 5 9-10"/>', more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
     download: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>', copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
-    out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>'
+    out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+    grid: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 4v17M13 4v17M18 4v17M3 14h18"/>', link: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'
   };
   function ic(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (I[n] || '') + '</svg>'; }
 
-  var SOURCES = [['facebook', 'Facebook'], ['instagram', 'Instagram'], ['google', 'Google'], ['call', 'Call'], ['whatsapp', 'WhatsApp'], ['walkin', 'Walk-in'], ['referral', 'Referral'], ['other', 'Other']];
+  var SOURCES = [['facebook', 'Facebook'], ['instagram', 'Instagram'], ['google', 'Google'], ['call', 'Call'], ['whatsapp', 'WhatsApp'], ['website', 'Online booking'], ['walkin', 'Walk-in'], ['referral', 'Referral'], ['other', 'Other']];
   var STAGES = [['new', 'New', ''], ['contacted', 'WhatsApp gaya', 'blue'], ['interested', 'Interested', 'violet'], ['booked', 'Appointment', 'amber'], ['visited', 'Aaya (Visited)', 'green'], ['lost', 'Not interested', 'grey']];
   var APPT_ST = { booked: ['Booked', 'blue'], arrived: ['Aa gaye', 'violet'], done: ['Done', 'green'], no_show: ['No-show', 'red'], cancelled: ['Cancelled', ''] };
   var ROLES = [['owner', 'Owner'], ['admin', 'Admin'], ['doctor', 'Doctor'], ['reception', 'Reception'], ['telecaller', 'Telecaller']];
@@ -67,7 +69,10 @@
   function pill(t, c) { return '<span class="pill ' + (c || '') + '">' + esc(t) + '</span>'; }
   function apptPill(s) { var x = APPT_ST[s] || [s, '']; return pill(x[0], x[1]); }
   function contact(m) { m = cleanMob(m); if (m.length !== 10) return ''; return '<a class="iconbtn" href="tel:+91' + m + '" onclick="event.stopPropagation()" title="Call">' + ic('phone') + '</a><a class="iconbtn wa" href="' + waLink(m) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="WhatsApp">' + ic('wa') + '</a>'; }
-  function slots() { var o = []; for (var m = 8 * 60; m < 22 * 60; m += 15) o.push(pad(Math.floor(m / 60)) + ':' + pad(m % 60)); return o; }
+  function slotMin() { return (S.clinic && S.clinic.settings && Number(S.clinic.settings.slot_minutes)) || 30; }
+  function slots() { var o = [], st = slotMin(); for (var m = 7 * 60; m < 23 * 60; m += st) o.push(pad(Math.floor(m / 60)) + ':' + pad(m % 60)); return o; }
+  function tmin(hm) { var p = String(hm || '0:0').split(':'); return (+p[0]) * 60 + (+p[1] || 0); }
+  function mhm(m) { return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
 
   /* ---------------------------- state ---------------------------- */
   var S = { me: null, clinic: null, profile: null, branches: [], doctors: [], templates: [], tracked: [], branch: 'all', route: 'dashboard', sub: {} };
@@ -82,15 +87,15 @@
   /* ---------------------------- shell ---------------------------- */
   var NAV = [
     ['admin', 'Zeta Admin (Clients)', 'shield'],
-    ['dashboard', 'Dashboard', 'home'], ['leads', 'Leads CRM', 'leads'], ['patients', 'Patients', 'users'], ['appointments', 'Appointments', 'cal'],
+    ['dashboard', 'Dashboard', 'home'], ['leads', 'Leads CRM', 'leads'], ['patients', 'Patients', 'users'], ['calendar', 'Calendar', 'grid'], ['appointments', 'Appointments', 'cal'],
     ['followups', 'Follow-ups', 'repeat'], ['messages', 'WhatsApp', 'msg'], ['settings', 'Settings', 'gear']
   ];
-  var TITLES = { admin: 'Zeta Admin', dashboard: 'Dashboard', leads: 'Leads CRM', patients: 'Patients', appointments: 'Appointments', followups: 'Follow-ups', messages: 'WhatsApp Messages', settings: 'Settings', admin: 'Zeta Admin' };
+  var TITLES = { calendar: 'Calendar', admin: 'Zeta Admin', dashboard: 'Dashboard', leads: 'Leads CRM', patients: 'Patients', appointments: 'Appointments', followups: 'Follow-ups', messages: 'WhatsApp Messages', settings: 'Settings', admin: 'Zeta Admin' };
   function navAllowed(r) {
     if (r === 'admin') return isSuper();
     if (!S.clinic || !S.clinic.id) return false;
     if (r === 'settings') return canSettings();
-    if (role() === 'telecaller') return ['dashboard', 'leads', 'followups', 'messages'].indexOf(r) > -1;
+    if (role() === 'telecaller') return ['dashboard', 'leads', 'calendar', 'followups', 'messages'].indexOf(r) > -1;
     return true;
   }
 
@@ -109,7 +114,7 @@
       '<select class="inp" id="branchSel" style="width:auto;max-width:210px">' + branchOpts(S.branch, true) + '</select>' +
       '<button class="btn pri addbtn" id="topAdd">' + ic('plus') + '<span>Naya</span></button></header>' +
       '<main class="content" id="view"></main></div></div>' +
-      '<nav class="bnav">' + (isSuper() ? [['admin', 'Admin', 'shield']] : []).concat([['dashboard', 'Home', 'home'], ['leads', 'Leads', 'leads'], ['patients', 'Patients', 'users'], ['appointments', 'Appts', 'cal'], ['more', 'More', 'more']]).filter(function (n, i, a) { return !(isSuper() && n[0] === 'appointments'); })
+      '<nav class="bnav">' + (isSuper() ? [['admin', 'Admin', 'shield']] : []).concat([['dashboard', 'Home', 'home'], ['leads', 'Leads', 'leads'], ['patients', 'Patients', 'users'], ['calendar', 'Calendar', 'grid'], ['more', 'More', 'more']]).filter(function (n) { return !(isSuper() && n[0] === 'patients'); })
         .filter(function (n) { return n[0] === 'more' || navAllowed(n[0]); })
         .map(function (n) { return '<a href="' + (n[0] === 'more' ? 'javascript:void 0' : n[0] === 'admin' ? 'admin.html' : '#/' + n[0]) + '" data-r="' + n[0] + '">' + ic(n[2]) + '<span>' + n[1] + '</span></a>'; }).join('') + '</nav>' +
       '<button class="fab" id="fab" aria-label="Naya">' + ic('plus') + '</button>' +
@@ -134,7 +139,7 @@
   function roleName(r) { return r === 'superadmin' ? 'Zeta Super Admin' : ((ROLES.filter(function (x) { return x[0] === r; })[0] || [r, r])[1]); }
   function branchOpts(sel, all) { return (all ? '<option value="all">Saari branches</option>' : '<option value="">— Branch chunein —</option>') + S.branches.filter(function (b) { return b.active; }).map(function (b) { return '<option value="' + b.id + '"' + (b.id === sel ? ' selected' : '') + '>' + esc(b.name) + '</option>'; }).join(''); }
   function moreMenu() {
-    var items = NAV.filter(function (n) { return navAllowed(n[0]) && ['followups', 'messages', 'settings', 'admin'].indexOf(n[0]) > -1; });
+    var items = NAV.filter(function (n) { return navAllowed(n[0]) && ['appointments', 'followups', 'messages', 'settings', 'admin', 'patients'].indexOf(n[0]) > -1 && !document.querySelector('.bnav [data-r="' + n[0] + '"]'); });
     openDrawer('Aur options', '<div class="rows card">' + items.map(function (n) { return '<a class="row" href="#/' + n[0] + '" style="text-decoration:none;color:inherit"><div class="av">' + ic(n[2]) + '</div><div class="mid nm">' + esc(n[1]) + '</div></a>'; }).join('') +
       '<a class="row" href="javascript:void 0" id="mLogout" style="text-decoration:none;color:inherit"><div class="av">' + ic('out') + '</div><div class="mid nm">Logout</div></a></div>', '');
     $$('#dBody a[href^="#"]').forEach(function (a) { a.onclick = closeDrawer; });
@@ -145,6 +150,7 @@
     if (r === 'leads') return leadForm();
     if (r === 'patients') return patientForm();
     if (r === 'appointments') return apptForm({ date: S.sub.day });
+    if (r === 'calendar') return apptForm({ date: S.sub.cd || today() });
     if (r === 'followups') return followupForm();
     openDrawer('Naya add karein', '<div class="rows card">' +
       [['lead', 'Nayi lead', 'leads'], ['patient', 'Naya patient', 'users'], ['appt', 'Appointment book karein', 'cal'], ['fu', 'Follow-up / checkup reminder', 'repeat']]
@@ -167,6 +173,7 @@
     if (f.t === 'textarea') ctl = '<textarea class="inp" id="' + id + '" placeholder="' + esc(f.ph || '') + '">' + esc(v) + '</textarea>';
     else if (f.t === 'select' || f.t === 'time') {
       var opts = f.t === 'time' ? slots().map(function (s) { return [s, hm12(s)]; }) : f.opts;
+      if (f.t === 'time' && v && !opts.some(function (o) { return o[0] === v; })) opts = [[v, hm12(v)]].concat(opts);
       ctl = '<select class="inp" id="' + id + '"><option value="">' + esc(f.ph || '— Chunein —') + '</option>' + opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(v) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>';
     } else if (f.t === 'chips') ctl = '<div class="chips" id="' + id + '" data-v="' + esc(v) + '">' + f.opts.map(function (o) { return '<button type="button" class="chip' + (String(o[0]) === String(v) ? ' on' : '') + '" data-v="' + esc(o[0]) + '">' + esc(o[1]) + '</button>'; }).join('') + '</div>';
     else if (f.t === 'switch') ctl = '<label class="sw"><input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + '><span></span></label>';
@@ -232,7 +239,7 @@
     $('#branchSel').style.display = S.route === 'admin' || !S.clinic.id ? 'none' : '';
     $('#fab').style.display = $('#topAdd').style.display;
     $('#view').innerHTML = '<div class="loader"><div class="spin"></div></div>';
-    var fn = { dashboard: viewDashboard, leads: viewLeads, patients: viewPatients, appointments: viewAppointments, followups: viewFollowups, messages: viewMessages, settings: viewSettings, admin: viewAdmin }[S.route];
+    var fn = { calendar: viewCalendar, dashboard: viewDashboard, leads: viewLeads, patients: viewPatients, appointments: viewAppointments, followups: viewFollowups, messages: viewMessages, settings: viewSettings, admin: viewAdmin }[S.route];
     Promise.resolve().then(fn).catch(function (e) { $('#view').innerHTML = '<div class="card"><div class="empty">Data load nahi hua.<br>' + esc(errMsg(e)) + '</div></div>'; });
   }
   function reloadRefs() {
@@ -264,59 +271,100 @@
   }
 
   function dashPatients(from) {
-    var t = today(), cid = S.clinic.id;
+    var t = today(), cid = S.clinic.id, n = periodDays(from), prevFrom = addDays(from, -n), trendN = Math.max(n, 14), trendFrom = addDays(t, -(trendN - 1));
+    var q0 = prevFrom < trendFrom ? prevFrom : trendFrom;
     return Promise.all([
       DB.sel('appointments', bq({ eq: { clinic_id: cid }, gte: { starts_at: dayStart(t) }, lt: { starts_at: dayStart(addDays(t, 1)) }, order: ['starts_at'], join: { patient: ['patients', 'patient_id'] } })),
-      DB.sel('appointments', bq({ eq: { clinic_id: cid }, gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(addDays(t, 1)) } })),
+      DB.sel('appointments', bq({ eq: { clinic_id: cid }, gte: { starts_at: dayStart(q0) }, lt: { starts_at: dayStart(addDays(t, 8)) }, limit: 5000 })),
       DB.sel('followups', bq({ eq: { clinic_id: cid, status: 'pending' }, lte: { due_date: addDays(t, 1) }, order: ['due_date'], join: { patient: ['patients', 'patient_id'] } })),
-      DB.sel('patients', bq({ eq: { clinic_id: cid }, gte: { created_at: dayStart(from) } })),
-      DB.sel('message_queue', { eq: { clinic_id: cid }, gte: { created_at: dayStart(from) } })
+      DB.sel('patients', bq({ eq: { clinic_id: cid }, gte: { created_at: dayStart(q0) }, limit: 5000 })),
+      DB.sel('message_queue', { eq: { clinic_id: cid }, gte: { created_at: dayStart(from) }, limit: 5000 }),
+      DB.sel('leads', bq({ eq: { clinic_id: cid }, gte: { created_at: dayStart(trendFrom) }, limit: 5000 }))
     ]).then(function (r) {
-      var todayA = r[0].filter(function (a) { return a.status !== 'cancelled'; }), rangeA = r[1], fu = r[2], np = r[3], msgs = r[4];
+      var todayA = r[0].filter(function (a) { return a.status !== 'cancelled'; }), all = r[1], fu = r[2], P = r[3], msgs = r[4], L = r[5];
+      var inR = function (iso, a, b) { var k = dayKey(iso); return k >= a && k <= b; };
+      var rangeA = all.filter(function (a) { return inR(a.starts_at, from, t); }), prevA = all.filter(function (a) { return inR(a.starts_at, prevFrom, addDays(from, -1)); });
+      var live = function (x) { return x.filter(function (a) { return a.status !== 'cancelled'; }); };
+      var np = P.filter(function (p) { return inR(p.created_at, from, t); }), npPrev = P.filter(function (p) { return inR(p.created_at, prevFrom, addDays(from, -1)); });
+      var show = function (x) { var d = x.filter(function (a) { return a.status === 'done' || a.status === 'arrived'; }).length, ns = x.filter(function (a) { return a.status === 'no_show'; }).length; return d + ns ? Math.round(d * 100 / (d + ns)) : null; };
+      var sr = show(rangeA), srPrev = show(prevA);
+      var online = rangeA.filter(function (a) { return a.source === 'online'; }).length, onlinePrev = prevA.filter(function (a) { return a.source === 'online'; }).length;
       var done = todayA.filter(function (a) { return a.status === 'done'; }).length, ns = todayA.filter(function (a) { return a.status === 'no_show'; }).length;
       var overdue = fu.filter(function (f) { return f.due_date < t; }), fuToday = fu.filter(function (f) { return f.due_date === t; }), fuTom = fu.filter(function (f) { return f.due_date === addDays(t, 1); });
       var sent = msgs.filter(function (m) { return m.status === 'sent'; }).length, failed = msgs.filter(function (m) { return m.status === 'failed'; }).length;
       var st = {}; rangeA.forEach(function (a) { st[a.status] = (st[a.status] || 0) + 1; });
-      var html = '<div class="grid g4">' +
-        kpi('Aaj ke appointments', todayA.length, done + ' done • ' + (todayA.length - done - ns) + ' baaki' + (ns ? ' • ' + ns + ' no-show' : '')) +
-        kpi('Follow-ups due', overdue.length + fuToday.length, fuToday.length + ' aaj • <span style="color:var(--red)">' + overdue.length + ' overdue</span> • ' + fuTom.length + ' kal', 'var(--amber)') +
-        kpi('Naye patients', np.length, 'Chune gaye din mein', 'var(--blue)') +
-        kpi('WhatsApp bheje', sent, failed ? '<span style="color:var(--red)">' + failed + ' fail</span>' : 'Sab theek', 'var(--wa)') + '</div><div class="sp"></div>' +
-        '<div class="grid g2"><div class="card"><div class="hd"><h3>Aaj ke appointments</h3><a class="btn sm" href="#/appointments">Sab dekho</a></div><div class="rows">' +
+      // trend
+      var days = daysList(trendFrom, t), cnt = function (list, k) { var o = {}; list.forEach(function (x) { var d = dayKey(x[k]); o[d] = (o[d] || 0) + 1; }); return o; };
+      var ca = cnt(live(all), 'starts_at'), cl = cnt(L, 'created_at'), cp = cnt(P, 'created_at');
+      var trend = lineChart('chTrend', days.map(shortDay), [
+        { name: 'Appointments', color: CH.blue, values: days.map(function (d) { return ca[d] || 0; }) },
+        { name: 'Nayi leads', color: CH.orange, values: days.map(function (d) { return cl[d] || 0; }) },
+        { name: 'Naye patients', color: CH.aqua, values: days.map(function (d) { return cp[d] || 0; }) }]);
+      // next 7 days load
+      var next = daysList(t, addDays(t, 6)).map(function (d) { var c = live(all).filter(function (a) { return dayKey(a.starts_at) === d; }).length; return [d === t ? 'Aaj' : DOW[parseYmd(d).getDay()], c, 'appointments • ' + shortDay(d)]; });
+      // busy hours
+      var hrs = {}; live(rangeA).forEach(function (a) { var h = new Date(a.starts_at).getHours(); hrs[h] = (hrs[h] || 0) + 1; });
+      var hk = Object.keys(hrs).map(Number), h0 = hk.length ? Math.min.apply(null, hk.concat([10])) : 9, h1 = hk.length ? Math.max.apply(null, hk.concat([19])) : 20, hItems = [];
+      for (var h = h0; h <= h1; h++) hItems.push([(h % 12 || 12) + (h >= 12 ? 'pm' : 'am'), hrs[h] || 0, 'appointments ' + (h % 12 || 12) + '–' + ((h + 1) % 12 || 12) + (h + 1 >= 12 ? ' PM' : ' AM')]);
+      var peak = hItems.slice().sort(function (a, b) { return b[1] - a[1]; })[0];
+      var rn = { today: 'aaj', '7': '7 din', '30': '30 din', month: 'is mahine' }[S.sub.range || '7'];
+      var html = '<div class="grid g3">' +
+        kpi2('Aaj ke appointments', todayA.length, done + ' done • ' + (todayA.length - done - ns) + ' baaki' + (ns ? ' • ' + ns + ' no-show' : ''), CH.blue, '', 'cal') +
+        kpi2('Appointments (' + rn + ')', live(rangeA).length, '', CH.blue, delta(live(rangeA).length, live(prevA).length), 'grid') +
+        kpi2('Naye patients', np.length, '', CH.aqua, delta(np.length, npPrev.length), 'users') +
+        kpi2('Show-up rate', sr == null ? '—' : sr + '%', 'aaye / (aaye + no-show)', '#15803d', sr != null && srPrev != null ? '<span class="dl ' + (sr >= srPrev ? 'up' : 'down') + '">' + (sr >= srPrev ? '▲ ' : '▼ ') + Math.abs(sr - srPrev) + ' pts <span>vs pichhla</span></span>' : '', 'check') +
+        kpi2('Online bookings', online, 'patient ne khud book kiya', '#6a4ce2', delta(online, onlinePrev), 'link') +
+        kpi2('Follow-ups due', overdue.length + fuToday.length, fuToday.length + ' aaj • <span style="color:var(--red)">' + overdue.length + ' overdue</span> • ' + fuTom.length + ' kal', '#b45309', '', 'repeat') + '</div><div class="sp"></div>' +
+        '<div class="grid g21"><div class="card"><div class="hd"><h3>Trend — pichhle ' + trendN + ' din</h3></div><div class="bd">' + trend + '</div></div>' +
+        '<div class="card"><div class="hd"><h3>Agle 7 din ki booking</h3><a class="btn sm" href="#/calendar">Calendar</a></div><div class="bd">' + barChart('chNext', next, CH.blue, 250, 340) + '</div></div></div><div class="sp"></div>' +
+        '<div class="grid g2"><div class="card"><div class="hd"><h3>Aaj ke appointments</h3><a class="btn sm" href="#/calendar">Calendar</a></div><div class="rows">' +
         (todayA.length ? todayA.map(apptRow).join('') : '<div class="empty">Aaj koi appointment nahi</div>') + '</div></div>' +
         '<div class="card"><div class="hd"><h3>Follow-ups (overdue, aaj, kal)</h3><a class="btn sm" href="#/followups">Sab dekho</a></div><div class="rows">' +
         (fu.length ? fu.slice(0, 12).map(fuRow).join('') : '<div class="empty">Koi follow-up due nahi</div>') + '</div></div></div><div class="sp"></div>' +
-        '<div class="grid g2"><div class="card"><div class="hd"><h3>Appointments ka status</h3></div><div class="bd">' +
-        bars([['Done', st.done || 0, 'var(--green)'], ['Booked', st.booked || 0, 'var(--blue)'], ['Aa gaye', st.arrived || 0, 'var(--violet)'], ['No-show', st.no_show || 0, 'var(--red)'], ['Cancelled', st.cancelled || 0, '#94a3b8']], rangeA.length) + '</div></div>' +
-        '<div class="card"><div class="hd"><h3>Branch-wise</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>Branch</th><th>Appointments</th><th>Naye patients</th><th>Follow-ups due</th></tr></thead><tbody>' +
-        S.branches.filter(function (b) { return b.active && (S.branch === 'all' || S.branch === b.id); }).map(function (b) {
-          return '<tr><td><b>' + esc(b.name) + '</b></td><td>' + rangeA.filter(function (a) { return a.branch_id === b.id; }).length + '</td><td>' + np.filter(function (p) { return p.branch_id === b.id; }).length + '</td><td>' + fu.filter(function (f) { return f.branch_id === b.id; }).length + '</td></tr>';
-        }).join('') + '</tbody></table></div></div></div>';
+        '<div class="grid g2"><div class="card"><div class="hd"><h3>Sabse busy time</h3>' + (peak && peak[1] ? '<span class="pill teal">Peak: ' + peak[0] + '</span>' : '') + '</div><div class="bd">' + barChart('chHours', hItems, CH.blue) + '</div></div>' +
+        '<div class="card"><div class="hd"><h3>Appointments ka status (' + rn + ')</h3></div><div class="bd">' +
+        donut('chStatus', [{ name: 'Done', value: st.done || 0, color: '#15803d' }, { name: 'Booked', value: st.booked || 0, color: '#257de0' }, { name: 'Aa gaye', value: st.arrived || 0, color: '#6a4ce2' }, { name: 'No-show', value: st.no_show || 0, color: '#dc3c3d' }, { name: 'Cancelled', value: st.cancelled || 0, color: '#a3aba8' }].filter(function (x) { return x.value; }), 'appointments') + '</div></div></div><div class="sp"></div>' +
+        '<div class="card"><div class="hd"><h3>Branch-wise (' + rn + ')</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>Branch</th><th>Appointments</th><th>Online</th><th>Naye patients</th><th>Show-up</th><th>Follow-ups due</th></tr></thead><tbody>' +
+        (function () {
+          var bs = S.branches.filter(function (b) { return b.active && (S.branch === 'all' || S.branch === b.id); }), mx = 1;
+          var rows = bs.map(function (b) { var a = live(rangeA).filter(function (x) { return x.branch_id === b.id; }); mx = Math.max(mx, a.length); return { b: b, a: a }; });
+          return rows.map(function (x) {
+            var s2 = show(rangeA.filter(function (a) { return a.branch_id === x.b.id; }));
+            return '<tr><td><b>' + esc(x.b.name) + '</b></td><td><div class="cellbar"><i style="width:' + Math.round(x.a.length * 100 / mx) + '%"></i><span>' + x.a.length + '</span></div></td><td>' + x.a.filter(function (a) { return a.source === 'online'; }).length + '</td><td>' + np.filter(function (p) { return p.branch_id === x.b.id; }).length + '</td><td>' + (s2 == null ? '—' : s2 + '%') + '</td><td>' + fu.filter(function (f) { return f.branch_id === x.b.id; }).length + '</td></tr>';
+          }).join('');
+        })() + '</tbody></table></div></div>' +
+        '<p class="muted">WhatsApp (' + rn + '): ' + sent + ' bheje' + (failed ? ' • <span style="color:var(--red)">' + failed + ' fail</span>' : '') + '. Graph par mouse le jao (ya tap karo) = exact number.</p>';
       $('#dash').innerHTML = html;
       bindRows($('#dash'), { appt: todayA, fu: fu });
     });
   }
 
   function dashLeads(from) {
-    var cid = S.clinic.id;
-    return DB.sel('leads', bq({ eq: { clinic_id: cid }, gte: { created_at: dayStart(from) }, order: ['created_at', false] })).then(function (L) {
-      var n = L.length, cnt = function (f) { return L.filter(f).length; };
+    var cid = S.clinic.id, t = today(), n = periodDays(from), prevFrom = addDays(from, -n), trendN = Math.max(n, 14), trendFrom = addDays(t, -(trendN - 1)), q0 = prevFrom < trendFrom ? prevFrom : trendFrom;
+    return DB.sel('leads', bq({ eq: { clinic_id: cid }, gte: { created_at: dayStart(q0) }, order: ['created_at', false], limit: 5000 })).then(function (ALL) {
+      var inR = function (iso, a, b) { var k = dayKey(iso); return k >= a && k <= b; };
+      var L = ALL.filter(function (l) { return inR(l.created_at, from, t); }), LP = ALL.filter(function (l) { return inR(l.created_at, prevFrom, addDays(from, -1)); });
+      var nL = L.length, cnt = function (f, X) { return (X || L).filter(f).length; };
+      var isConv = function (l) { return l.stage === 'booked' || l.stage === 'visited'; };
       var fresh = L.filter(function (l) { return l.stage === 'new'; });
-      var conv = cnt(function (l) { return l.stage === 'booked' || l.stage === 'visited'; });
+      var conv = cnt(isConv), convP = cnt(isConv, LP), rate = nL ? Math.round(conv * 100 / nL) : 0, rateP = LP.length ? Math.round(convP * 100 / LP.length) : null;
       var order = ['new', 'contacted', 'interested', 'booked', 'visited'];
       var reached = function (s) { var i = order.indexOf(s); return cnt(function (l) { return order.indexOf(l.stage) >= i; }); };
-      var srcItems = SOURCES.map(function (s) { var c = cnt(function (l) { return l.source === s[0]; }); return [s[1], c, 'var(--' + ({ facebook: 'fb', instagram: 'ig', google: 'gg', call: 'call', whatsapp: 'wa' }[s[0]] || 'brand') + ')']; }).filter(function (x) { return x[1]; });
+      var srcItems = SOURCES.map(function (s) { return { name: s[1], value: cnt(function (l) { return l.source === s[0]; }), color: SRC_COL[s[0]] || SRC_COL.other }; }).filter(function (x) { return x.value; });
+      var days = daysList(trendFrom, t), byDay = function (f) { var o = {}; ALL.filter(f).forEach(function (l) { var d = dayKey(l.created_at); o[d] = (o[d] || 0) + 1; }); return days.map(function (d) { return o[d] || 0; }); };
       var html = '<div class="grid g4">' +
-        kpi('Total leads', n, 'Chune gaye din mein') +
-        kpi('Abhi baat nahi hui', fresh.length, 'Inko pehle call karein', 'var(--red)') +
-        kpi('Interested', cnt(function (l) { return l.stage === 'interested'; }), 'Follow-up karte raho', 'var(--violet)') +
-        kpi('Patient bane', conv, (n ? Math.round(conv * 100 / n) : 0) + '% conversion', 'var(--green)') + '</div><div class="sp"></div>' +
-        '<div class="grid g2"><div class="card"><div class="hd"><h3>Leads kahan se aayi</h3></div><div class="bd">' + (srcItems.length ? bars(srcItems, n) : '<div class="empty">Abhi koi lead nahi</div>') + '</div></div>' +
-        '<div class="card"><div class="hd"><h3>Funnel</h3></div><div class="bd">' + bars([['Lead aayi', n, '#94a3b8'], ['WhatsApp gaya', reached('contacted'), 'var(--blue)'], ['Interested', reached('interested'), 'var(--violet)'], ['Appointment', reached('booked'), 'var(--amber)'], ['Aaya (Visited)', reached('visited'), 'var(--green)']], n, 'funnel') + '</div></div></div><div class="sp"></div>' +
-        '<div class="grid g2"><div class="card"><div class="hd"><h3>Call back list (abhi tak baat nahi hui)</h3><a class="btn sm" href="#/leads">Leads CRM</a></div><div class="rows">' +
-        (fresh.length ? fresh.slice(0, 12).map(leadRow).join('') : '<div class="empty">Sab leads se baat ho chuki hai</div>') + '</div></div>' +
+        kpi2('Total leads', nL, '', CH.orange, delta(nL, LP.length), 'leads') +
+        kpi2('Abhi baat nahi hui', fresh.length, 'Inko pehle call karein', '#dc3c3d', '', 'phone') +
+        kpi2('Interested', cnt(function (l) { return l.stage === 'interested'; }), 'Follow-up karte raho', '#6a4ce2', '', 'repeat') +
+        kpi2('Patient bane', conv, rate + '% conversion', '#15803d', rateP == null ? '' : '<span class="dl ' + (rate >= rateP ? 'up' : 'down') + '">' + (rate >= rateP ? '▲ ' : '▼ ') + Math.abs(rate - rateP) + ' pts <span>vs pichhla</span></span>', 'check') + '</div><div class="sp"></div>' +
+        '<div class="grid g21"><div class="card"><div class="hd"><h3>Leads — pichhle ' + trendN + ' din</h3></div><div class="bd">' +
+        lineChart('chLeads', days.map(shortDay), [{ name: 'Nayi leads', color: CH.orange, values: byDay(function () { return true; }) }, { name: 'Jo patient bane', color: CH.aqua, values: byDay(isConv) }]) + '</div></div>' +
+        '<div class="card"><div class="hd"><h3>Leads kahan se aayi</h3></div><div class="bd">' + (srcItems.length ? donut('chSrc', srcItems, 'leads') : '<div class="empty">Abhi koi lead nahi</div>') + '</div></div></div><div class="sp"></div>' +
+        '<div class="grid g2"><div class="card"><div class="hd"><h3>Funnel</h3></div><div class="bd">' + bars([['Lead aayi', nL, '#94a3b8'], ['WhatsApp gaya', reached('contacted'), 'var(--blue)'], ['Interested', reached('interested'), 'var(--violet)'], ['Appointment', reached('booked'), 'var(--amber)'], ['Aaya (Visited)', reached('visited'), 'var(--green)']], nL, 'funnel') + '</div></div>' +
         '<div class="card"><div class="hd"><h3>Ad numbers / campaigns</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>Number / campaign</th><th>Leads</th><th>Patient bane</th></tr></thead><tbody>' +
-        campaignRows(L) + '</tbody></table></div></div></div>';
+        campaignRows(L) + '</tbody></table></div></div></div><div class="sp"></div>' +
+        '<div class="card"><div class="hd"><h3>Call back list (abhi tak baat nahi hui)</h3><a class="btn sm" href="#/leads">Leads CRM</a></div><div class="rows">' +
+        (fresh.length ? fresh.slice(0, 12).map(leadRow).join('') : '<div class="empty">Sab leads se baat ho chuki hai</div>') + '</div></div>';
       $('#dash').innerHTML = html;
       bindRows($('#dash'), { lead: fresh });
     });
@@ -584,8 +632,8 @@
     var dt = a ? new Date(a.starts_at) : null;
     var vals = {
       branch_id: a ? a.branch_id : (o.branch_id || (state.patient && state.patient.branch_id) || (S.branch !== 'all' ? S.branch : (S.branches[0] || {}).id)),
-      doctor_id: a ? a.doctor_id : (S.doctors.filter(function (x) { return x.active; })[0] || {}).id,
-      date: a ? ymd(dt) : (o.date || today()), time: a ? pad(dt.getHours()) + ':' + pad(dt.getMinutes()) : '', reason: a ? a.reason : '', notes: a ? a.notes : ''
+      doctor_id: a ? a.doctor_id : (o.doctor_id !== undefined ? o.doctor_id : (S.doctors.filter(function (x) { return x.active; })[0] || {}).id),
+      date: a ? ymd(dt) : (o.date || today()), time: a ? pad(dt.getHours()) + ':' + pad(dt.getMinutes()) : (o.time || ''), reason: a ? a.reason : '', notes: a ? a.notes : ''
     };
     var fields = [
       { k: 'branch_id', l: 'Branch', t: 'select', req: true, opts: S.branches.filter(function (b) { return b.active; }).map(function (b) { return [b.id, b.name]; }) },
@@ -617,7 +665,7 @@
       var v = validate(fields); if (!state.patient) { $('#w_patient').classList.add('err'); toast('Patient chunein', true); return; } if (!v) return;
       var row = { branch_id: v.branch_id, doctor_id: v.doctor_id || null, starts_at: new Date(v.date + 'T' + v.time + ':00').toISOString(), reason: v.reason, notes: v.notes, patient_id: state.patient.id };
       var b = $('#fSave'); b.disabled = true; b.textContent = 'Saving…';
-      (a ? DB.upd('appointments', a.id, row) : DB.ins('appointments', Object.assign(row, { clinic_id: S.clinic.id, status: 'booked' }))).then(function () {
+      (a ? DB.upd('appointments', a.id, row) : DB.ins('appointments', Object.assign(row, { clinic_id: S.clinic.id, status: 'booked', duration_min: slotMin() }))).then(function () {
         closeDrawer(); toast(a ? 'Appointment update ho gaya ✓' : 'Appointment book ✓ Confirm WhatsApp queue mein');
         if (o.onSaved) o.onSaved();
         if (!a && S.route === 'appointments') S.sub.day = v.date;
@@ -771,13 +819,369 @@
   }
 
   /* =====================================================================
+     CHARTS (hand-made SVG, no library) - one axis, thin marks, hover tooltips
+     ===================================================================== */
+  var CH = { blue: '#257de0', orange: '#f47230', aqua: '#00b894', grid: '#e8eeec', ink: '#5d6f6b' };
+  var SRC_COL = { facebook: '#257de0', google: '#f47230', call: '#00b894', walkin: '#f2a600', instagram: '#ee7fac', whatsapp: '#008a17', website: '#6a4ce2', referral: '#ec4647', other: '#8a948f' };
+  function niceMax(v) { if (v <= 4) return 4; var p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p; return (n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+  function tipHost(id) { return '<div class="chart" id="' + id + '"><div class="ctip"></div>'; }
+  function bindTips(id, tips) {
+    var host = $('#' + id); if (!host) return;
+    var tip = $('.ctip', host);
+    $$('[data-tip]', host).forEach(function (el) {
+      el.addEventListener('mouseenter', show); el.addEventListener('click', show);
+      el.addEventListener('mouseleave', function () { tip.style.opacity = 0; $$('.hl', host).forEach(function (x) { x.classList.remove('hl'); }); });
+      function show() {
+        var i = +el.dataset.tip, hr = host.getBoundingClientRect(), r = el.getBoundingClientRect();
+        tip.innerHTML = tips[i]; tip.style.opacity = 1;
+        var x = r.left - hr.left + r.width / 2, w = tip.offsetWidth;
+        tip.style.left = Math.max(0, Math.min(hr.width - w, x - w / 2)) + 'px'; tip.style.top = Math.max(0, r.top - hr.top - tip.offsetHeight - 6) + 'px';
+        $$('.hl', host).forEach(function (x) { x.classList.remove('hl'); }); $$('[data-i="' + i + '"]', host).forEach(function (x) { x.classList.add('hl'); });
+      }
+    });
+  }
+  function legend(items) { return '<div class="clegend">' + items.map(function (s) { return '<span><i style="background:' + s.color + '"></i>' + esc(s.name) + (s.value != null ? ' <b>' + s.value + '</b>' : '') + '</span>'; }).join('') + '</div>'; }
+  /* line chart: labels[], series [{name,color,values[]}] */
+  function lineChart(id, labels, series) {
+    var W = 640, H = 210, L = 34, R = 10, T = 12, B = 26, n = labels.length;
+    var mx = niceMax(Math.max.apply(null, [1].concat.apply([], series.map(function (s) { return s.values; }))));
+    var x = function (i) { return L + (n < 2 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1)); }, y = function (v) { return T + (H - T - B) * (1 - v / mx); };
+    var g = '';
+    for (var k = 0; k <= 4; k++) { var v = mx * k / 4, yy = y(v); g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '" stroke="' + CH.grid + '"/><text x="' + (L - 6) + '" y="' + (yy + 4) + '" text-anchor="end" class="ax">' + Math.round(v) + '</text>'; }
+    var every = Math.ceil(n / 8);
+    labels.forEach(function (lb, i) { if (i % every === 0 || i === n - 1) g += '<text x="' + x(i) + '" y="' + (H - 6) + '" text-anchor="middle" class="ax">' + esc(lb) + '</text>'; });
+    series.forEach(function (s) {
+      g += '<path d="' + s.values.map(function (v, i) { return (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); }).join('') + '" fill="none" stroke="' + s.color + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+      s.values.forEach(function (v, i) { g += '<circle class="pt" data-i="' + i + '" cx="' + x(i) + '" cy="' + y(v) + '" r="4" fill="' + s.color + '" stroke="#fff" stroke-width="2"/>'; });
+    });
+    var cw = (W - L - R) / Math.max(n - 1, 1), tips = [];
+    labels.forEach(function (lb, i) {
+      g += '<line class="xh" data-i="' + i + '" x1="' + x(i) + '" x2="' + x(i) + '" y1="' + T + '" y2="' + (H - B) + '"/><rect data-tip="' + i + '" x="' + (x(i) - cw / 2) + '" y="0" width="' + cw + '" height="' + H + '" fill="transparent"/>';
+      tips.push('<b>' + esc(lb) + '</b>' + series.map(function (s) { return '<div><i style="background:' + s.color + '"></i>' + esc(s.name) + ': <b>' + s.values[i] + '</b></div>'; }).join(''));
+    });
+    setTimeout(function () { bindTips(id, tips); });
+    return (series.length > 1 ? legend(series) : '') + tipHost(id) + '<svg viewBox="0 0 ' + W + ' ' + H + '" class="csvg">' + g + '</svg></div>';
+  }
+  /* bar chart: items [[label, value, tooltipExtra]] */
+  function barChart(id, items, color, H, W) {
+    W = W || 640; var L = 30, R = 6, T = 14; H = H || 190; var B = 26, n = items.length;
+    var mx = niceMax(Math.max.apply(null, [1].concat(items.map(function (x) { return x[1]; })))), bw = (W - L - R) / n, g = '', tips = [];
+    for (var k = 0; k <= 4; k++) { var yy = T + (H - T - B) * (1 - k / 4); g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '" stroke="' + CH.grid + '"/><text x="' + (L - 6) + '" y="' + (yy + 4) + '" text-anchor="end" class="ax">' + Math.round(mx * k / 4) + '</text>'; }
+    var every = Math.ceil(n / 12);
+    items.forEach(function (it, i) {
+      var h = (H - T - B) * it[1] / mx, x0 = L + i * bw + 1, w = Math.max(2, bw - 2 - Math.max(0, bw - 34)), cx = L + i * bw + bw / 2, y0 = H - B - h;
+      if (it[1] > 0) g += '<path class="bar" data-i="' + i + '" d="M' + (cx - w / 2) + ' ' + (H - B) + 'V' + (y0 + Math.min(4, h)) + 'q0 -' + Math.min(4, h) + ' ' + Math.min(4, w / 2) + ' -' + Math.min(4, h) + 'H' + (cx + w / 2 - Math.min(4, w / 2)) + 'q' + Math.min(4, w / 2) + ' 0 ' + Math.min(4, w / 2) + ' ' + Math.min(4, h) + 'V' + (H - B) + 'Z" fill="' + (it[3] || color || CH.blue) + '"/>';
+      if (i % every === 0) g += '<text x="' + cx + '" y="' + (H - 7) + '" text-anchor="middle" class="ax">' + esc(it[0]) + '</text>';
+      g += '<rect data-tip="' + i + '" x="' + (x0 - 1) + '" y="0" width="' + bw + '" height="' + H + '" fill="transparent"/>';
+      tips.push('<b>' + esc(it[0]) + '</b><div>' + it[1] + ' ' + esc(it[2] || '') + '</div>');
+    });
+    setTimeout(function () { bindTips(id, tips); });
+    return tipHost(id) + '<svg viewBox="0 0 ' + W + ' ' + H + '" class="csvg">' + g + '</svg></div>';
+  }
+  /* donut: items [{name, value, color}] */
+  function donut(id, items, centerLabel) {
+    var tot = items.reduce(function (a, b) { return a + b.value; }, 0), R0 = 70, r = 46, c = 80, a0 = -Math.PI / 2, g = '', tips = [];
+    if (!tot) return '<div class="empty">Abhi data nahi</div>';
+    items.forEach(function (s, i) {
+      var a1 = a0 + 2 * Math.PI * s.value / tot, big = a1 - a0 > Math.PI ? 1 : 0;
+      var p = function (rr, a) { return (c + rr * Math.cos(a)).toFixed(2) + ' ' + (c + rr * Math.sin(a)).toFixed(2); };
+      var d = s.value === tot ? 'M' + p(R0, 0) + 'A' + R0 + ' ' + R0 + ' 0 1 1 ' + p(R0, Math.PI) + 'A' + R0 + ' ' + R0 + ' 0 1 1 ' + p(R0, 0) + 'M' + p(r, 0) + 'A' + r + ' ' + r + ' 0 1 0 ' + p(r, Math.PI) + 'A' + r + ' ' + r + ' 0 1 0 ' + p(r, 0) + 'Z'
+        : 'M' + p(R0, a0) + 'A' + R0 + ' ' + R0 + ' 0 ' + big + ' 1 ' + p(R0, a1) + 'L' + p(r, a1) + 'A' + r + ' ' + r + ' 0 ' + big + ' 0 ' + p(r, a0) + 'Z';
+      g += '<path class="seg" data-i="' + i + '" data-tip="' + i + '" d="' + d + '" fill="' + s.color + '" stroke="#fff" stroke-width="2" fill-rule="evenodd"/>';
+      tips.push('<b>' + esc(s.name) + '</b><div>' + s.value + ' (' + Math.round(s.value * 100 / tot) + '%)</div>');
+      a0 = a1;
+    });
+    g += '<text x="80" y="78" text-anchor="middle" class="dn-v">' + tot + '</text><text x="80" y="96" text-anchor="middle" class="ax">' + esc(centerLabel || 'Total') + '</text>';
+    setTimeout(function () { bindTips(id, tips); });
+    return '<div class="donut">' + tipHost(id) + '<svg viewBox="0 0 160 160" class="dsvg">' + g + '</svg></div><div class="dleg">' +
+      items.map(function (s) { return '<div><i style="background:' + s.color + '"></i><span>' + esc(s.name) + '</span><b>' + s.value + '</b><em>' + Math.round(s.value * 100 / tot) + '%</em></div>'; }).join('') + '</div></div>';
+  }
+  function delta(cur, prev, invert) {
+    if (prev == null) return '';
+    if (!prev && !cur) return '<span class="dl">— pichhle period jaisa</span>';
+    if (!prev) return '<span class="dl up">▲ naya</span>';
+    var p = Math.round((cur - prev) * 100 / prev), good = invert ? p <= 0 : p >= 0;
+    return '<span class="dl ' + (p === 0 ? '' : good ? 'up' : 'down') + '">' + (p > 0 ? '▲ ' : p < 0 ? '▼ ' : '') + Math.abs(p) + '% <span>vs pichhla</span></span>';
+  }
+  function kpi2(label, val, sub, color, dl, icon) {
+    return '<div class="card kpi k2"><div class="l">' + (icon ? '<span class="ki" style="color:' + color + ';background:' + color + '1a">' + ic(icon) + '</span>' : '<span class="dot" style="background:' + (color || 'var(--brand)') + '"></span>') + esc(label) + '</div><div class="v">' + esc(val) + '</div><div class="s">' + (dl || '') + (sub ? ' <span class="muted">' + sub + '</span>' : '') + '</div></div>';
+  }
+  function dayKey(iso) { return ymd(new Date(iso)); }
+  function daysList(from, to) { var o = [], d = from; while (d <= to) { o.push(d); d = addDays(d, 1); } return o; }
+  function shortDay(s) { var d = parseYmd(s); return d.getDate() + ' ' + MON[d.getMonth()]; }
+  function periodDays(from) { return Math.round((parseYmd(today()) - parseYmd(from)) / 864e5) + 1; }
+
+  /* =====================================================================
+     CALENDAR  (day / week / month, 30-min grid from branch hours)
+     ===================================================================== */
+  var DEF_HOURS = { 0: null, 1: ['10:00', '20:00'], 2: ['10:00', '20:00'], 3: ['10:00', '20:00'], 4: ['10:00', '20:00'], 5: ['10:00', '20:00'], 6: ['10:00', '20:00'] };
+  var DOWF = ['Ravivar (Sun)', 'Somvar (Mon)', 'Mangal (Tue)', 'Budh (Wed)', 'Guru (Thu)', 'Shukra (Fri)', 'Shani (Sat)'];
+  function bHours(b, d) { var h = (b && b.hours) || DEF_HOURS, x = h[String(parseYmd(d).getDay())]; return x && x.length === 2 ? [tmin(x[0]), tmin(x[1])] : null; }
+  function bBreak(b) { return b && b.break_from && b.break_to ? [tmin(String(b.break_from).slice(0, 5)), tmin(String(b.break_to).slice(0, 5))] : null; }
+  function setting(k, d) { var s = (S.clinic && S.clinic.settings) || {}; return s[k] != null && s[k] !== '' ? s[k] : d; }
+  function bookingUrl() { return location.href.split('#')[0].split('?')[0].replace(/[^\/]*$/, '') + 'book.html?c=' + encodeURIComponent(S.clinic.booking_slug || '') + (DB.demo ? '&demo=1' : ''); }
+  function minsOf(iso) { var d = new Date(iso); return d.getHours() * 60 + d.getMinutes(); }
+  function isMobile() { return window.innerWidth < 700; }
+  var ROWH = 46;
+
+  function viewCalendar() {
+    var v = S.sub.cv || (isMobile() ? 'day' : 'week'), d = S.sub.cd || today(), doc = S.sub.cdoc || 'all';
+    S.sub.cv = v; S.sub.cd = d;
+    var label;
+    if (v === 'day') label = niceDay(d) + ' <span class="muted" style="font-weight:500">' + fmtDate(d) + '</span>';
+    else if (v === 'week') { var ws = weekStart(d); label = shortDay(ws) + ' – ' + shortDay(addDays(ws, 6)) + ' <span class="muted" style="font-weight:500">' + parseYmd(ws).getFullYear() + '</span>'; }
+    else { var md = parseYmd(d); label = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][md.getMonth()] + ' ' + md.getFullYear(); }
+    $('#view').innerHTML = '<div class="toolbar caltool"><div class="daynav"><button class="iconbtn" id="cPrev" title="Pichhla">' + ic('left') + '</button><button class="btn sm" id="cToday">Aaj</button><button class="iconbtn" id="cNext" title="Agla">' + ic('right') + '</button></div>' +
+      '<b class="big callabel">' + label + '</b><div class="grow"></div>' +
+      '<div class="seg" id="cView">' + [['day', 'Din'], ['week', 'Hafta'], ['month', 'Mahina']].map(function (x) { return '<button data-v="' + x[0] + '"' + (x[0] === v ? ' class="on"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>' +
+      '<select class="inp" id="cDoc" style="width:auto"><option value="all">Saare doctors</option>' + S.doctors.filter(function (x) { return x.active; }).map(function (x) { return '<option value="' + x.id + '"' + (doc === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select>' +
+      '<input type="date" class="inp" id="cDate" value="' + d + '" style="width:auto">' +
+      '<button class="btn sm" id="cBlock">' + ic('lock') + 'Time block</button><button class="btn sm" id="cLink">' + ic('link') + 'Booking link</button></div>' +
+      '<div class="calleg">' + [['booked', 'Booked'], ['arrived', 'Aa gaye'], ['done', 'Done'], ['no_show', 'No-show']].map(function (s) { return '<span><i class="ev st-' + s[0] + '"></i>' + s[1] + '</span>'; }).join('') + '<span><i class="ev online"></i>Online booking</span><span><i class="sw-off"></i>Band / break</span><span><i class="sw-blk"></i>Blocked</span></div>' +
+      '<div id="cBody"><div class="loader"><div class="spin"></div></div></div>';
+    var step = v === 'day' ? 1 : v === 'week' ? 7 : 0;
+    $('#cPrev').onclick = function () { S.sub.cd = step ? addDays(d, -step) : monthShift(d, -1); viewCalendar(); };
+    $('#cNext').onclick = function () { S.sub.cd = step ? addDays(d, step) : monthShift(d, 1); viewCalendar(); };
+    $('#cToday').onclick = function () { S.sub.cd = today(); viewCalendar(); };
+    $('#cDate').onchange = function (e) { if (e.target.value) { S.sub.cd = e.target.value; viewCalendar(); } };
+    $('#cView').onclick = function (e) { var b = e.target.closest('button'); if (b) { S.sub.cv = b.dataset.v; viewCalendar(); } };
+    $('#cDoc').onchange = function (e) { S.sub.cdoc = e.target.value; viewCalendar(); };
+    $('#cBlock').onclick = function () { blockForm({ date: d }); };
+    $('#cLink').onclick = shareBooking;
+    var from, to;
+    if (v === 'day') { from = d; to = d; } else if (v === 'week') { from = weekStart(d); to = addDays(from, 6); } else { var m0 = parseYmd(d); m0.setDate(1); from = weekStart(ymd(m0)); to = addDays(from, 41); }
+    var q = bq({ eq: { clinic_id: S.clinic.id }, gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(addDays(to, 1)) }, order: ['starts_at'], join: { patient: ['patients', 'patient_id'] }, limit: 2000 });
+    if (doc !== 'all') q.eq.doctor_id = doc;
+    return Promise.all([DB.sel('appointments', q), DB.sel('blocks', { eq: { clinic_id: S.clinic.id }, lt: { starts_at: dayStart(addDays(to, 1)) }, gte: { ends_at: dayStart(from) } }).catch(function () { S.noBlocks = true; return []; })]).then(function (r) {
+      var A = r[0].filter(function (a) { return a.status !== 'cancelled'; }), BL = r[1].filter(function (b) { return S.branch === 'all' || !b.branch_id || b.branch_id === S.branch; });
+      if (v === 'month') return calMonth(from, d, A, BL);
+      var cols = [];
+      var brs = S.branches.filter(function (b) { return b.active; }), selB = S.branch !== 'all' ? by(S.branches, S.branch) : null;
+      if (v === 'day') {
+        if (!selB && brs.length > 1) cols = brs.map(function (b) { return { date: d, branch: b, title: b.name, sub: '' }; });
+        else {
+          var b = selB || brs[0], docs = S.doctors.filter(function (x) { return x.active && (!x.branch_id || !b || x.branch_id === b.id) && (doc === 'all' || x.id === doc); });
+          cols = docs.length ? docs.map(function (x) { return { date: d, branch: b, doctor: x, title: x.name, sub: x.speciality || '' }; }) : [{ date: d, branch: b, title: b ? b.name : 'Calendar', sub: '' }];
+        }
+      } else {
+        for (var i = 0; i < 7; i++) { var dd = addDays(from, i); cols.push({ date: dd, branch: selB, title: DOW[parseYmd(dd).getDay()], sub: parseYmd(dd).getDate() + ' ' + MON[parseYmd(dd).getMonth()], day: true }); }
+      }
+      calGrid(cols, A, BL, v);
+    });
+  }
+  function weekStart(d) { var x = parseYmd(d), k = (x.getDay() + 6) % 7; x.setDate(x.getDate() - k); return ymd(x); }
+  function monthShift(d, n) { var x = parseYmd(d); x.setDate(1); x.setMonth(x.getMonth() + n); return ymd(x); }
+  /* hours of a column: a branch, or (no branch) the widest of all active branches */
+  function colHours(c) {
+    if (c.branch) return { open: bHours(c.branch, c.date), brk: bBreak(c.branch) };
+    var o = null; S.branches.filter(function (b) { return b.active; }).forEach(function (b) { var h = bHours(b, c.date); if (h) o = o ? [Math.min(o[0], h[0]), Math.max(o[1], h[1])] : h; });
+    return { open: o, brk: null };
+  }
+  function colAppts(c, A) {
+    return A.filter(function (a) {
+      if (dayKey(a.starts_at) !== c.date) return false;
+      if (c.day) return true;
+      if (c.doctor) return a.doctor_id === c.doctor.id || (!a.doctor_id && c.first);
+      if (c.branch) return a.branch_id === c.branch.id;
+      return true;
+    });
+  }
+  function colBlocks(c, BL) {
+    var s = parseYmd(c.date).getTime(), e = s + 864e5;
+    return BL.filter(function (b) {
+      return new Date(b.starts_at).getTime() < e && new Date(b.ends_at).getTime() > s && (!c.branch || !b.branch_id || b.branch_id === c.branch.id) && (!c.doctor || !b.doctor_id || b.doctor_id === c.doctor.id);
+    });
+  }
+  function calGrid(cols, A, BL, v) {
+    var st = slotMin(), ppm = ROWH / st, lo = 24 * 60, hi = 0;
+    if (cols[0] && cols[0].doctor) cols[0].first = true;
+    cols.forEach(function (c) { c.h = colHours(c); if (c.h.open) { lo = Math.min(lo, c.h.open[0]); hi = Math.max(hi, c.h.open[1]); } c.A = colAppts(c, A); c.B = colBlocks(c, BL); c.A.forEach(function (a) { var m = minsOf(a.starts_at); lo = Math.min(lo, m); hi = Math.max(hi, m + (a.duration_min || st)); }); });
+    if (hi <= lo) { lo = 9 * 60; hi = 21 * 60; }
+    lo = Math.floor(lo / 60) * 60; hi = Math.ceil(hi / 60) * 60;
+    var rows = []; for (var m = lo; m < hi; m += st) rows.push(m);
+    var H = rows.length * ROWH, t = today(), nowM = new Date().getHours() * 60 + new Date().getMinutes();
+    var gut = '<div class="cg-gut" style="height:' + H + 'px">' + rows.map(function (m) { return m % 60 === 0 ? '<span style="top:' + ((m - lo) * ppm) + 'px">' + hm12(mhm(m)).replace(':00 ', ' ') + '</span>' : ''; }).join('') + '</div>';
+    var tot = 0;
+    var body = cols.map(function (c, ci) {
+      var cells = rows.map(function (m) {
+        var cls = 'cs' + (m % 60 === 0 ? ' hr' : ''), o = c.h.open;
+        if (!o || m < o[0] || m + st > o[1]) cls += ' off'; else if (c.h.brk && m < c.h.brk[1] && m + st > c.h.brk[0]) cls += ' brk';
+        if (c.date < t || (c.date === t && m + st <= nowM)) cls += ' past';
+        return '<div class="' + cls + '" data-c="' + ci + '" data-t="' + mhm(m) + '" style="height:' + ROWH + 'px"><em>+ ' + hm12(mhm(m)) + '</em></div>';
+      }).join('');
+      var blocks = c.B.map(function (b) {
+        var s = dayKey(b.starts_at) === c.date ? minsOf(b.starts_at) : lo, e = dayKey(b.ends_at) === c.date ? minsOf(b.ends_at) : hi;
+        s = Math.max(s, lo); e = Math.min(e, hi); if (e <= s) return '';
+        return '<div class="blk" data-blk="' + b.id + '" style="top:' + ((s - lo) * ppm) + 'px;height:' + ((e - s) * ppm) + 'px">' + ic('lock') + esc(b.title || 'Blocked') + '</div>';
+      }).join('');
+      // overlap clusters: side-by-side only where appointments really overlap
+      var ev = c.A.map(function (a) { var s = minsOf(a.starts_at); return { a: a, s: s, e: s + (a.duration_min || st) }; }).sort(function (x, y) { return x.s - y.s; });
+      var cl = [], lanes = [], cEnd = -1;
+      function flush() { cl.forEach(function (x) { x.nl = lanes.length; }); cl = []; lanes = []; }
+      ev.forEach(function (x) { if (x.s >= cEnd) { flush(); cEnd = -1; } var ln = 0; while (lanes[ln] > x.s) ln++; lanes[ln] = x.e; x.ln = ln; cl.push(x); cEnd = Math.max(cEnd, x.e); });
+      flush(); tot += c.A.length;
+      var evs = ev.map(function (x) {
+        var a = x.a, p = a.patient || {}, h = Math.max(ROWH * 0.62, (x.e - x.s) * ppm - 3), w = 100 / Math.max(1, x.nl);
+        return '<div class="ev st-' + a.status + (a.source === 'online' ? ' online' : '') + '" draggable="' + (a.status === 'booked' ? 'true' : 'false') + '" data-ev="' + a.id + '" style="top:' + ((x.s - lo) * ppm + 1) + 'px;height:' + h + 'px;left:calc(' + (x.ln * w) + '% + 2px);width:calc(' + w + '% - 4px)">' +
+          '<b>' + esc(p.name || 'Patient') + '</b><span>' + fmtTime(a.starts_at) + (a.reason ? ' • ' + esc(a.reason) : '') + (v !== 'day' && a.doctor_id ? ' • ' + esc(dName(a.doctor_id)) : '') + '</span>' + (a.source === 'online' ? '<i class="onl">Online</i>' : '') + '</div>';
+      }).join('');
+      var nowL = c.date === t && nowM >= lo && nowM <= hi ? '<div class="nowl" style="top:' + ((nowM - lo) * ppm) + 'px"></div>' : '';
+      var closed = !c.h.open ? '<div class="closedtag">Band</div>' : '';
+      return '<div class="cg-col' + (c.date === t && v === 'week' ? ' today' : '') + '" data-c="' + ci + '" style="height:' + H + 'px">' + cells + blocks + evs + nowL + closed + '</div>';
+    }).join('');
+    var head = cols.map(function (c) {
+      var n = c.A.length, cap = c.h.open ? Math.floor((c.h.open[1] - c.h.open[0]) / st) : 0;
+      return '<div class="cg-h' + (c.date === t && v === 'week' ? ' today' : '') + '"' + (c.day ? ' data-day="' + c.date + '"' : '') + '><b>' + esc(c.title) + '</b><small>' + esc(c.sub) + (c.sub ? ' • ' : '') + (c.h.open ? n + ' appt' + (cap ? ' / ' + cap + ' slot' : '') : 'Band') + '</small>' + (cap ? '<div class="load"><i style="width:' + Math.min(100, Math.round(n * 100 / cap)) + '%"></i></div>' : '') + '</div>';
+    }).join('');
+    var tpl = '60px repeat(' + cols.length + ',minmax(' + (v === 'week' ? 120 : 170) + 'px,1fr))';
+    $('#cBody').innerHTML = (S.noBlocks ? '<div class="warn" style="margin-bottom:12px">Calendar ka database update baaki hai — Supabase mein <b>7_calendar.sql</b> run karein (Time block aur online booking ke liye).</div>' : '') +
+      '<div class="card calcard"><div class="calscroll" id="calScroll"><div class="cg" style="grid-template-columns:' + tpl + '"><div class="cg-h cg-corner">' + (st) + ' min</div>' + head + gut + body + '</div></div></div>' +
+      '<p class="muted">Khaali box par click karo = appointment book. ' + (isMobile() ? '' : 'Appointment ko drag karke dusre time par le jao = reschedule. ') + 'Slot ' + st + ' min ka hai — Settings › Calendar & booking mein badlo.</p>';
+    var sc = $('#calScroll'), focusM = cols.some(function (c) { return c.date === t; }) ? nowM - 60 : (cols[0].h.open ? cols[0].h.open[0] : lo);
+    sc.scrollTop = Math.max(0, (focusM - lo) * ppm - 10);
+    // interactions
+    $$('#cBody .cs').forEach(function (el) {
+      el.onclick = function () {
+        if (el.classList.contains('off') && !confirm('Is time clinic band hai. Phir bhi appointment book karein?')) return;
+        var c = cols[+el.dataset.c];
+        apptForm({ date: c.date, time: el.dataset.t, branch_id: c.branch ? c.branch.id : undefined, doctor_id: c.doctor ? c.doctor.id : undefined });
+      };
+    });
+    $$('#cBody [data-ev]').forEach(function (el) {
+      el.onclick = function (e) { e.stopPropagation(); apptDetail(A.filter(function (a) { return a.id === el.dataset.ev; })[0]); };
+      el.ondragstart = function (e) { e.dataTransfer.setData('text/plain', el.dataset.ev); el.classList.add('drag'); };
+      el.ondragend = function () { el.classList.remove('drag'); };
+    });
+    $$('#cBody [data-blk]').forEach(function (el) { el.onclick = function (e) { e.stopPropagation(); blockDetail(BL.filter(function (b) { return b.id === el.dataset.blk; })[0]); }; });
+    $$('#cBody [data-day]').forEach(function (el) { el.style.cursor = 'pointer'; el.onclick = function () { S.sub.cd = el.dataset.day; S.sub.cv = 'day'; viewCalendar(); }; });
+    $$('#cBody .cs').forEach(function (el) {
+      el.ondragover = function (e) { e.preventDefault(); el.classList.add('over'); };
+      el.ondragleave = function () { el.classList.remove('over'); };
+      el.ondrop = function (e) {
+        e.preventDefault(); el.classList.remove('over');
+        var a = A.filter(function (x) { return x.id === e.dataTransfer.getData('text/plain'); })[0]; if (!a) return;
+        var c = cols[+el.dataset.c], patch = { starts_at: new Date(c.date + 'T' + el.dataset.t + ':00').toISOString() };
+        if (c.doctor) patch.doctor_id = c.doctor.id; if (c.branch) patch.branch_id = c.branch.id;
+        if (!confirm((a.patient || {}).name + ' ka appointment ' + niceDay(c.date) + ' ' + hm12(el.dataset.t) + ' par shift karein?')) return;
+        DB.upd('appointments', a.id, patch).then(function () { toast('Appointment shift ho gaya ✓'); viewCalendar(); }).catch(function (er) { toast(errMsg(er), true); });
+      };
+    });
+  }
+  function calMonth(from, d, A, BL) {
+    var mo = parseYmd(d).getMonth(), t = today(), selB = S.branch !== 'all' ? by(S.branches, S.branch) : null, html = '';
+    for (var i = 0; i < 42; i++) {
+      var dd = addDays(from, i), dt = parseYmd(dd), list = A.filter(function (a) { return dayKey(a.starts_at) === dd; });
+      var open = selB ? bHours(selB, dd) : S.branches.some(function (b) { return b.active && bHours(b, dd); });
+      var bl = BL.filter(function (b) { return dayKey(b.starts_at) <= dd && dayKey(b.ends_at) >= dd; });
+      html += '<div class="md' + (dt.getMonth() !== mo ? ' out' : '') + (dd === t ? ' today' : '') + (!open ? ' closed' : '') + '" data-day="' + dd + '"><div class="mdh"><b>' + dt.getDate() + '</b>' + (list.length ? '<span class="cnt">' + list.length + '</span>' : '') + '</div>' +
+        bl.slice(0, 1).map(function (b) { return '<div class="mblk">' + ic('lock') + esc(b.title) + '</div>'; }).join('') +
+        list.slice(0, 3).map(function (a) { return '<div class="mev st-' + a.status + '">' + fmtTime(a.starts_at).replace(' ', '').toLowerCase() + ' ' + esc((a.patient || {}).name || '') + '</div>'; }).join('') + (list.length > 3 ? '<div class="more">+' + (list.length - 3) + ' aur</div>' : '') + (!open && dt.getMonth() === mo ? '<div class="more">Band</div>' : '') + '</div>';
+    }
+    $('#cBody').innerHTML = '<div class="card calcard"><div class="mgrid">' + ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(function (x) { return '<div class="mwd">' + x + '</div>'; }).join('') + html + '</div></div><p class="muted">Kisi bhi din par click karo = us din ka pura schedule.</p>';
+    $$('#cBody [data-day]').forEach(function (el) { el.onclick = function () { S.sub.cd = el.dataset.day; S.sub.cv = 'day'; viewCalendar(); }; });
+  }
+  function blockForm(o) {
+    var fields = [
+      { k: 'title', l: 'Kis liye?', t: 'chips', req: true, opts: [['Lunch', 'Lunch'], ['Chhutti', 'Chhutti / Holiday'], ['Doctor leave', 'Doctor leave'], ['Meeting', 'Meeting'], ['Camp', 'Health camp']], def: 'Chhutti' },
+      { k: 'branch_id', l: 'Branch', t: 'select', ph: 'Saari branches', opts: S.branches.filter(function (b) { return b.active; }).map(function (b) { return [b.id, b.name]; }), def: S.branch !== 'all' ? S.branch : '' },
+      { k: 'doctor_id', l: 'Doctor', t: 'select', ph: 'Saare doctors', opts: S.doctors.filter(function (x) { return x.active; }).map(function (x) { return [x.id, x.name]; }) },
+      { k: 'date', l: 'Date (se)', t: 'date', req: true, def: o.date || today() },
+      { k: 'date2', l: 'Date (tak)', t: 'date', req: true, def: o.date || today(), hint: 'Ek din ke liye dono same rakho' },
+      { k: 'full', l: 'Pura din band', t: 'switch', def: true },
+      { k: 'from', l: 'Kab se', t: 'time', req: true, show: function (v) { return !v.full; } },
+      { k: 'to', l: 'Kab tak', t: 'time', req: true, show: function (v) { return !v.full; } }
+    ];
+    formDrawer('Time block karo (is time online booking nahi hogi)', fields, null, function (v) {
+      if (v.date2 < v.date) throw new Error('"Date (tak)" pehle wali date se chhoti nahi ho sakti');
+      var s = new Date(v.date + 'T' + (v.full ? '00:00' : v.from) + ':00'), e = new Date(v.date2 + 'T' + (v.full ? '23:59' : v.to) + ':00');
+      if (e <= s) throw new Error('"Kab tak" ka time "Kab se" ke baad hona chahiye');
+      return DB.ins('blocks', { clinic_id: S.clinic.id, branch_id: v.branch_id || null, doctor_id: v.doctor_id || null, starts_at: s.toISOString(), ends_at: e.toISOString(), title: v.title })
+        .then(function () { toast('Time block ho gaya ✓'); if (S.route === 'calendar') viewCalendar(); });
+    });
+  }
+  function blockDetail(b) {
+    if (!b) return;
+    openDrawer(b.title || 'Blocked', '<dl class="kv"><dt>Se</dt><dd>' + esc(fmtDate(b.starts_at) + ' ' + fmtTime(b.starts_at)) + '</dd><dt>Tak</dt><dd>' + esc(fmtDate(b.ends_at) + ' ' + fmtTime(b.ends_at)) + '</dd><dt>Branch</dt><dd>' + esc(b.branch_id ? bName(b.branch_id) : 'Saari branches') + '</dd><dt>Doctor</dt><dd>' + esc(b.doctor_id ? dName(b.doctor_id) : 'Saare doctors') + '</dd></dl>' +
+      '<div class="info mt">Is time mein online booking band rahegi. Staff phir bhi manually book kar sakta hai.</div>', '<button class="btn red" id="bDel">Block hatao</button><button class="btn" id="bClose">Close</button>');
+    $('#bClose').onclick = closeDrawer;
+    $('#bDel').onclick = function () { DB.del('blocks', b.id).then(function () { closeDrawer(); toast('Block hata diya ✓'); viewCalendar(); }).catch(function (e) { toast(errMsg(e), true); }); };
+  }
+  function shareBooking() {
+    var url = bookingUrl(), on = S.clinic.booking_enabled !== false;
+    var msg = 'Namaste! ' + S.clinic.name + ' mein appointment online book karein (khali slot dekh kar): ' + url;
+    openDrawer('Online booking link', (on ? '' : '<div class="warn" style="margin-bottom:12px">Online booking abhi <b>band</b> hai. Settings › Calendar & booking se chalu karein.</div>') +
+      '<p class="muted" style="margin-top:0">Ye link patients ko WhatsApp, Instagram bio, Google profile ya Facebook ad mein do. Patient apne phone se khali slot dekh kar khud appointment book karega — seedha aapke Calendar mein aayega aur confirm WhatsApp apne aap jayega.</p>' +
+      codeBox(url) + '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn pri" target="_blank" rel="noopener" href="' + esc(url) + '">Kholke dekho</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(msg) + '">' + ic('wa') + 'WhatsApp par share</a><a class="btn" href="#/settings/calendar">Settings</a></div>', '');
+    bindCopy();
+  }
+
+  /* settings tab: Calendar & booking */
+  function setCalendar() {
+    var c = S.clinic, st = c.settings || {}, on = c.booking_enabled !== false;
+    var tOpts = []; for (var m = 6 * 60; m <= 23 * 60 + 30; m += 30) tOpts.push(mhm(m));
+    function tsel(cls, val) { return '<select class="inp tsel ' + cls + '">' + tOpts.map(function (x) { return '<option value="' + x + '"' + (x === val ? ' selected' : '') + '>' + hm12(x) + '</option>'; }).join('') + '</select>'; }
+    function chipsRow(k, opts, cur) { return '<div class="chips" data-k="' + k + '">' + opts.map(function (o) { return '<button type="button" class="chip' + (String(o[0]) === String(cur) ? ' on' : '') + '" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>'; }
+    var brCards = S.branches.filter(function (b) { return b.active; }).map(function (b) {
+      var h = b.hours || DEF_HOURS, bk = bBreak(b);
+      return '<div class="card mt hrs" data-b="' + b.id + '"><div class="hd"><h3>' + esc(b.name) + ' — timings</h3><button class="btn sm" data-copyall>Somvar wala time sab din lagao</button></div><div class="bd">' +
+        [1, 2, 3, 4, 5, 6, 0].map(function (dw) {
+          var x = h[String(dw)];
+          return '<div class="hrow" data-d="' + dw + '"><span class="dn">' + DOWF[dw] + '</span><label class="sw"><input type="checkbox" class="hon"' + (x ? ' checked' : '') + '><span></span></label><span class="hst">' + (x ? 'Khula' : 'Band') + '</span>' +
+            '<span class="htimes' + (x ? '' : ' hide') + '">' + tsel('ho', x ? x[0] : '10:00') + '<span class="muted">se</span>' + tsel('hc', x ? x[1] : '20:00') + '</span></div>';
+        }).join('') +
+        '<div class="hrow brkrow"><span class="dn">Lunch / break</span><label class="sw"><input type="checkbox" class="bon"' + (bk ? ' checked' : '') + '><span></span></label><span class="hst">' + (bk ? 'Hai' : 'Nahi') + '</span><span class="htimes' + (bk ? '' : ' hide') + '">' + tsel('bo', bk ? mhm(bk[0]) : '13:30') + '<span class="muted">se</span>' + tsel('bc', bk ? mhm(bk[1]) : '14:30') + '</span></div>' +
+        '<button class="btn pri mt" data-save>Timings save karo</button></div></div>';
+    }).join('');
+    $('#sBody').innerHTML = '<div class="grid g2"><div class="card"><div class="hd"><h3>Online booking (patient ke phone se)</h3></div><div class="bd">' +
+      '<div class="setrow"><div class="tx">Online booking chalu<small>Patient link kholke khud khali slot book karega</small></div><label class="sw"><input type="checkbox" id="bkOn"' + (on ? ' checked' : '') + '><span></span></label></div>' +
+      '<label class="lbl">Aapka booking link</label>' + (c.booking_slug ? codeBox(bookingUrl()) : '<div class="warn">Pehle Supabase mein 7_calendar.sql run karein — tab link banega.</div>') +
+      '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="bkShare">' + ic('wa') + 'Share karo</button>' + (c.booking_slug ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(bookingUrl()) + '">Kholke dekho</a>' : '') + '</div>' +
+      '<div class="info mt">Tip: Ye link Instagram bio, Google Business profile aur Facebook ad ke "Book now" button mein lagao. Har booking Leads CRM mein bhi "Online booking" source se dikhegi.</div></div></div>' +
+      '<div class="card"><div class="hd"><h3>Slot settings</h3></div><div class="bd" id="slotSet">' +
+      '<label class="lbl">Ek appointment ka slot</label>' + chipsRow('slot_minutes', [[15, '15 min'], [20, '20 min'], [30, '30 min'], [45, '45 min'], [60, '1 ghanta']], setting('slot_minutes', 30)) +
+      '<label class="lbl mt">Ek slot mein kitne patient (har branch)</label>' + chipsRow('slot_capacity', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], setting('slot_capacity', 1)) +
+      '<label class="lbl mt">Kitne din aage tak booking</label>' + chipsRow('book_days', [[3, '3 din'], [7, '7 din'], [14, '14 din'], [30, '30 din'], [60, '60 din']], setting('book_days', 14)) +
+      '<label class="lbl mt">Kam se kam kitna pehle book ho</label>' + chipsRow('book_lead_minutes', [[0, 'Turant'], [30, '30 min'], [60, '1 ghanta'], [120, '2 ghante'], [240, '4 ghante'], [1440, '1 din']], setting('book_lead_minutes', 60)) +
+      '<button class="btn pri mt" id="slotSave">Save</button></div></div></div>' + brCards +
+      '<p class="muted">Calendar aur online booking dono inhi timings se chalte hain. Band din aur lunch time mein patient booking nahi kar payega. Kisi din ki chhutti ke liye Calendar › "Time block" use karein.</p>';
+    bindCopy();
+    $('#bkShare').onclick = shareBooking;
+    $('#bkOn').onchange = function (e) {
+      var val = e.target.checked;
+      DB.upd('clinics', c.id, { booking_enabled: val }).then(function () { S.clinic.booking_enabled = val; toast(val ? 'Online booking chalu ✓' : 'Online booking band'); }).catch(function (er) { e.target.checked = !val; toast(errMsg(er), true); });
+    };
+    $$('#slotSet .chips').forEach(function (g) { g.onclick = function (e) { var b = e.target.closest('.chip'); if (!b) return; $$('.chip', g).forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+    $('#slotSave').onclick = function () {
+      var s = Object.assign({}, S.clinic.settings || {});
+      $$('#slotSet .chips').forEach(function (g) { var on = $('.chip.on', g); if (on) s[g.dataset.k] = parseInt(on.dataset.v, 10); });
+      DB.upd('clinics', c.id, { settings: s }).then(function () { S.clinic.settings = s; toast('Slot settings save ✓'); }).catch(function (er) { toast(errMsg(er), true); });
+    };
+    $$('#sBody .hrs').forEach(function (card) {
+      $$('.hon, .bon', card).forEach(function (cb) { cb.onchange = function () { var r = cb.closest('.hrow'); $('.htimes', r).classList.toggle('hide', !cb.checked); $('.hst', r).textContent = cb.checked ? (cb.classList.contains('bon') ? 'Hai' : 'Khula') : (cb.classList.contains('bon') ? 'Nahi' : 'Band'); }; });
+      $('[data-copyall]', card).onclick = function () {
+        var m = $('.hrow[data-d="1"]', card), on = $('.hon', m).checked, o = $('.ho', m).value, cl = $('.hc', m).value;
+        $$('.hrow[data-d]', card).forEach(function (r) { if (r.dataset.d === '0') return; $('.hon', r).checked = on; $('.ho', r).value = o; $('.hc', r).value = cl; $('.hon', r).onchange(); });
+        toast('Somvar–Shanivar same time ✓ (Save dabana na bhoolein)');
+      };
+      $('[data-save]', card).onclick = function () {
+        var hrs = {}, bad = '';
+        $$('.hrow[data-d]', card).forEach(function (r) { var on = $('.hon', r).checked, o = $('.ho', r).value, cl = $('.hc', r).value; if (on && tmin(cl) <= tmin(o)) bad = DOWF[r.dataset.d]; hrs[r.dataset.d] = on ? [o, cl] : null; });
+        if (bad) { toast(bad + ': band hone ka time khulne ke baad hona chahiye', true); return; }
+        var br = $('.brkrow', card), bon = $('.bon', br).checked, patch = { hours: hrs, break_from: bon ? $('.bo', br).value : null, break_to: bon ? $('.bc', br).value : null };
+        if (bon && tmin(patch.break_to) <= tmin(patch.break_from)) { toast('Break ka "tak" time "se" ke baad hona chahiye', true); return; }
+        DB.upd('branches', card.dataset.b, patch).then(reloadRefs).then(function () { toast('Timings save ✓'); }).catch(function (er) { toast(errMsg(er), true); });
+      };
+    });
+  }
+
+  /* =====================================================================
      SETTINGS
      ===================================================================== */
   function viewSettings() {
     var tab = S.routeArg || 'clinic';
-    var tabs = [['clinic', 'Clinic & reminders'], ['branches', 'Branches'], ['doctors', 'Doctors'], ['staff', 'Staff'], ['numbers', 'Tracked numbers'], ['whatsapp', 'WhatsApp connector'], ['export', 'Export']];
+    var tabs = [['clinic', 'Clinic & reminders'], ['calendar', 'Calendar & booking'], ['branches', 'Branches'], ['doctors', 'Doctors'], ['staff', 'Staff'], ['numbers', 'Tracked numbers'], ['whatsapp', 'WhatsApp connector'], ['export', 'Export']];
     $('#view').innerHTML = '<div class="tabs">' + tabs.map(function (x) { return '<a href="#/settings/' + x[0] + '"' + (x[0] === tab ? ' class="on"' : '') + '>' + x[1] + '</a>'; }).join('') + '</div><div id="sBody"></div>';
-    return ({ clinic: setClinic, branches: setBranches, doctors: setDoctors, staff: setStaff, numbers: setNumbers, whatsapp: setWhatsapp, export: setExport }[tab] || setClinic)();
+    return ({ clinic: setClinic, calendar: setCalendar, branches: setBranches, doctors: setDoctors, staff: setStaff, numbers: setNumbers, whatsapp: setWhatsapp, export: setExport }[tab] || setClinic)();
   }
   function setClinic() {
     var c = S.clinic, st = c.settings || {};
