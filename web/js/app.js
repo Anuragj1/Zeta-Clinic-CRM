@@ -1384,7 +1384,7 @@
         var on = $('.waa', row);
         if (sel && !name) on.checked = false;
         if (sel && name && this === sel) on.checked = true;
-        var patch = { wa_name: name || null, wa_params: ps.length ? ps : null, active: on.checked };
+        var patch = { wa_name: name || null, wa_params: sel && name ? ps : (ps.length ? ps : null), active: on.checked };
         if (r && r.lang) patch.wa_lang = r.lang;
         DB.upd('templates', t.id, patch).then(function () { Object.assign(t, patch); toast(t.name + ': ' + (name ? (patch.active ? name + ' ✓' : 'band') : 'nahi jayega')); }).catch(function (e) { toast(errMsg(e), true); });
       };
@@ -1448,9 +1448,10 @@
       '<div class="card mt"><div class="hd"><h3>Getgabs API se direct connect</h3>' + pill(active === 'getgabs_api' ? 'Chalu' : 'Band', active === 'getgabs_api' ? 'green' : '') + '</div><div class="bd">' +
       '<p class="muted" style="margin-top:0">Kaise chalta hai: CRM har minute line wale messages seedha Getgabs API ko bhejta hai — koi Sheet nahi. API key sirf database mein save hoti hai, kisi screen par poori nahi dikhti.</p>' +
       step(1, 'Getgabs API details', '<div class="frow"><div class="fld"><label>API key <span class="req">*</span></label><input class="inp" id="gKey" type="password" autocomplete="off" placeholder="' + esc(cfg.has_key ? 'Save hai (' + cfg.key_hint + ') — badalna ho to nayi paste karo' : 'Getgabs › Settings › Developer Tools › API Keys › copy') + '"' + (ro ? ' disabled' : '') + '><div class="hint">' + (cfg.has_key ? '✓ Key save hai: ' + esc(cfg.key_hint) : 'Getgabs mein 👁 dabake poori key copy karo aur yahan paste karo') + '</div></div>' +
-        '<div class="fld"><label>Campaign ID</label><input class="inp" id="gCamp" value="' + esc(cfg.campaign_id || '') + '" placeholder="Getgabs › Campaign Lists › Campaign ID"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs API se bheje messages ki report isi campaign mein dikhti hai</div></div></div>' +
-        '<div class="frow"><div class="fld"><label>Template API URL <span class="req">*</span></label><input class="inp" id="gUrl" value="' + esc(cfg.api_url || '') + '" placeholder="https://app.getgabs.com/…"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs › Developer Tools › "API Documentation on Postman" › <b>Send Template Message</b> wala URL</div></div>' +
-        '<div class="fld"><label>Template language code</label><input class="inp" id="gLang" value="' + esc(cfg.lang || 'en') + '" placeholder="en"' + (ro ? ' disabled' : '') + '><div class="hint">Jo language template approve karte waqt chuni thi: en, en_US, hi …</div></div></div>' +
+        '<div class="fld"><label>Sender number <span class="req">*</span></label><input class="inp" id="gSender" inputmode="numeric" value="' + esc(cfg.sender || '') + '" placeholder="919876543210"' + (ro ? ' disabled' : '') + '><div class="hint">Aapka WhatsApp Business number jo Getgabs se juda hai (91 ke saath)</div></div></div>' +
+        '<div class="frow"><div class="fld"><label>Campaign ID <span class="req">*</span></label><input class="inp" id="gCamp" value="' + esc(cfg.campaign_id || '') + '" placeholder="Getgabs › Campaign Lists › Campaign ID"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs mein ek campaign banao (WhatsApp Book mein 1 test number) → Campaign Lists se ID copy. API messages ki report isi mein dikhegi.</div></div>' +
+        '<div class="fld"><label>Default language code</label><input class="inp" id="gLang" value="' + esc(cfg.lang || 'en') + '" placeholder="en_US"' + (ro ? ' disabled' : '') + '><div class="hint">Template list se language apne aap aati hai; ye sirf backup hai (en, en_US, hi)</div></div></div>' +
+        '<details class="adv"><summary>Send Template URL (pehle se bhara hai)</summary><input class="inp mono mt" id="gUrl" value="' + esc(cfg.api_url || 'https://app.getgabs.com/whatsappbusiness/send-templated-message') + '"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs docs › Send Template Message</div></details>' +
         '<details class="adv"><summary>Advanced: request body (Getgabs docs ke hisaab se badal sakte ho)</summary><p class="muted">Ye placeholders apne aap bhar jayenge: <code>{{api_key}}</code> <code>{{campaign_id}}</code> <code>{{to}}</code> (91 ke saath) <code>{{to10}}</code> <code>{{template}}</code> <code>{{lang}}</code> <code>{{name}}</code> <code>{{1}}</code> <code>{{2}}</code>… aur <code>{{params}}</code> = [{"type":"text","text":"…"}, …], <code>{{params_list}}</code> = ["…","…"]</p>' +
         '<textarea class="inp mono" id="gBody" rows="16"' + (ro ? ' disabled' : '') + '>' + esc(cfg.body_tpl || cfg.default_body) + '</textarea><div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="gBodyDef"' + (ro ? ' disabled' : '') + '>Default body wapas lao</button></div>' +
         '<label class="lbl mt">Extra headers (JSON)</label><input class="inp mono" id="gHdr" value="' + esc(JSON.stringify(cfg.headers || {})) + '"' + (ro ? ' disabled' : '') + '></details>' +
@@ -1472,7 +1473,7 @@
       var hdr; try { hdr = JSON.parse($('#gHdr').value || '{}'); } catch (e) { toast('Headers sahi JSON nahi hain', true); return; }
       var url = $('#gUrl').value.trim();
       if (url && !/^https:\/\//.test(url)) { toast('URL https:// se shuru hona chahiye', true); return; }
-      var p = { api_url: url, tpl_url: $('#gTplUrl').value.trim(), tpl_method: $('#gTplM').value, campaign_id: $('#gCamp').value.trim(), lang: $('#gLang').value.trim() || 'en', body_tpl: $('#gBody').value, headers: hdr };
+      var p = { api_url: url, sender: $('#gSender').value.trim(), tpl_url: $('#gTplUrl').value.trim(), tpl_method: $('#gTplM').value, campaign_id: $('#gCamp').value.trim(), lang: $('#gLang').value.trim() || 'en', body_tpl: $('#gBody').value, headers: hdr };
       var k = $('#gKey').value.trim(); if (k) p.api_key = k;
       var b = this; b.disabled = true;
       DB.rpc('wa_config_save', { p: p }).then(function () { toast('Getgabs settings save ✓'); setWhatsapp(); }).catch(function (e) { b.disabled = false; toast(errMsg(e), true); });
