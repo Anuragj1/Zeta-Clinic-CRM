@@ -213,6 +213,10 @@
       capture_lead: function (a) { return upsertLead(a.p_mobile, a.p_name, (a.p_source || 'other').toLowerCase(), a.p_campaign, null, null, 'form', 'Form: ' + (a.p_campaign || a.p_source)); },
       invite_staff: function (a) { add('invites', { clinic_id: S.clinics[0].id, email: a.p_email, full_name: a.p_name, role: a.p_role, branch_id: a.p_branch }); return null; },
       create_my_clinic: function () { return S.clinics[0].id; },
+      wa_config_get: function () { var w = S.wa || {}; return { provider: w.provider || 'sheet', api_url: w.api_url || null, campaign_id: w.campaign_id || null, lang: w.lang || 'en', body_tpl: w.body_tpl || WA_DEF, default_body: WA_DEF, headers: w.headers || { 'Content-Type': 'application/json' }, has_key: !!w.api_key, key_hint: w.api_key ? '••••' + w.api_key.slice(-4) : null }; },
+      wa_config_save: function (a) { var w = S.wa = S.wa || {}, p = a.p || {}; Object.keys(p).forEach(function (k) { if (k !== 'api_key' || p[k]) w[k] = p[k]; }); return RPC.wa_config_get(); },
+      wa_test: function (a) { var w = S.wa || {}; if (!w.api_url || !w.api_key) throw new Error('Pehle API URL aur API key save karein'); var t = S.templates.filter(function (x) { return x.key === a.p_template; })[0]; if (!t.wa_name) throw new Error('Is template ka Getgabs template naam bharein'); S.waReq = (S.waReq || 0) + 1; S.waAt = Date.now(); return { req_id: S.waReq, body: { api_key: '••••' + w.api_key.slice(-4), to: '91' + norm(a.p_mobile), type: 'template', template: { name: t.wa_name, language: { code: w.lang || 'en' } } } }; },
+      wa_test_result: function () { return Date.now() - S.waAt < 3000 ? { done: false } : { done: true, status: 200, content: '{"status":true,"message":"Demo: message queued"}' }; },
       public_booking_info: function (a) {
         var c = S.clinics.filter(function (x) { return x.booking_slug === a.p_slug; })[0];
         if (!c || c.booking_enabled === false) return { ok: false, message: 'Online booking abhi band hai. Clinic ko call karein.' };
@@ -267,6 +271,7 @@
         return c.id;
       }
     };
+    var WA_DEF = '{\n  "api_key": "{{api_key}}",\n  "to": "{{to}}",\n  "type": "template",\n  "template": { "name": "{{template}}", "language": { "code": "{{lang}}" }, "components": [ { "type": "body", "parameters": {{params}} } ] }\n}';
     function slotSet(c) { var s = c.settings || {}; return { slot: s.slot_minutes || 30, capacity: s.slot_capacity || 1, days: s.book_days || 14, lead_min: s.book_lead_minutes == null ? 60 : s.book_lead_minutes }; }
     function tm(x) { var p = String(x).split(':'); return +p[0] * 60 + +p[1]; }
     function daySlots(c, bid, did, date) {

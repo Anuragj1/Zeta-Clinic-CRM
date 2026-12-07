@@ -342,3 +342,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .tplc .map{display:flex;flex-wrap:wrap;gap:6px;font-size:12px}
 .tplc .map span{background:#f1f5f4;border-radius:7px;padding:2px 7px}
 .tplc .btn.sm{align-self:flex-start}
+details.adv{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fafcfb}
+details.adv summary{cursor:pointer;font-weight:600;font-size:13.5px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+textarea.mono{line-height:1.45}
+.watbl td{vertical-align:top}.watbl .inp{min-width:170px}
+.wb code,.adv code,.muted code{background:#eef3f2;border-radius:5px;padding:1px 5px;font-size:12px}
+pre.code{margin:0}

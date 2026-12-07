@@ -111,3 +111,10 @@ Payments / UPI link, pharmacy, lab, EMR / prescription, patient app, Getgabs API
 3. Wahi se **booking link** copy karein (`book.html?c=<code>`) — Instagram bio / Google profile / WhatsApp par daalein.
 4. Patient link kholke khali slot book karega → Calendar mein "Online" tag ke saath dikhega, Leads CRM mein "Online booking" source, aur confirm WhatsApp apne aap.
 5. Chhutti / doctor leave: **Calendar › Time block**.
+
+## WhatsApp: Getgabs API direct (v4)
+1. Supabase → SQL Editor mein `supabase/fix_05_getgabs_api.sql` (ya `8_getgabs_api.sql`) run karein.
+2. App → **Settings › WhatsApp connector › Getgabs API (direct)**: API key, Campaign ID, Template API URL bharein → Save.
+3. Har CRM message ke saamne Getgabs ka approved template naam likhein (variables ka order check karein).
+4. **Test bhejo** → Getgabs ka asli jawab dikhega. WhatsApp aa gaya to **Getgabs API chalu karo**.
+Supabase har minute (pg_cron + pg_net) line wale messages Getgabs API ko bhejta hai. API key sirf database mein rehti hai.

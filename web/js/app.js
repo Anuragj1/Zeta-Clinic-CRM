@@ -1296,72 +1296,142 @@
         .replace(/const BRIDGE_KEY\s*= '[^']*';/, "const BRIDGE_KEY   = '" + c.bridge_key + "';");
     });
   }
+  var WA_KEYS = [['name', 'Naam'], ['date', 'Date'], ['time', 'Time'], ['branch', 'Branch'], ['map', 'Map link'], ['doctor', 'Doctor'], ['clinic', 'Clinic']];
   function setWhatsapp() {
     var c = S.clinic, since = new Date(Date.now() - 7 * 864e5).toISOString();
     return Promise.all([
+      DB.rpc('wa_config_get').catch(function (e) { return { _missing: true, _err: errMsg(e) }; }),
       DB.sel('message_queue', { eq: { clinic_id: c.id }, gte: { created_at: since }, order: ['created_at', false], limit: 2000 }),
       DB.sel('message_queue', { eq: { clinic_id: c.id }, gt: { picked_at: '2000-01-01' }, order: ['picked_at', false], limit: 1 })
     ]).then(function (r) {
-      var M = r[0], last = r[1][0] ? r[1][0].picked_at : null, mins = last ? (Date.now() - new Date(last).getTime()) / 60000 : null;
-      var stuck = M.filter(function (m) { return m.status === 'queued' && new Date(m.send_after).getTime() < Date.now() - 10 * 60000; }).length;
+      var cfg = r[0], M = r[1], last = r[2][0] ? r[2][0].picked_at : null, mode = S.sub.waMode || (!cfg._missing && cfg.provider === 'sheet' && last ? 'sheet' : 'getgabs_api');
       var cnt = function (s) { return M.filter(function (m) { return m.status === s; }).length; };
-      var live = last && mins < 15 && !stuck;
-      var status = !last ? ['Abhi nahi juda', 'amber', 'Neeche ke 5 steps karo. Pehla message Sheet mein jaate hi yahan "Connected" dikhega.']
-        : live ? ['Connected ✓', 'green', 'Sheet bridge ne aakhri baar ' + ago(last) + ' message uthaya.']
-        : ['Ruk gaya hai', 'red', 'Aakhri baar ' + ago(last) + ' chala. ' + (stuck ? stuck + ' message 10 min se zyada se wait kar rahe hain. ' : '') + 'Apps Script mein "setupBridge" dobara Run karo.'];
-      var tpl = S.templates.slice().sort(function (a, b) { return Object.keys(WA_SAMPLE).indexOf(a.key) - Object.keys(WA_SAMPLE).indexOf(b.key); });
-      var step = function (n, t, body) { return '<div class="wstep"><div class="wn">' + n + '</div><div class="wb"><h4>' + t + '</h4>' + body + '</div></div>'; };
-      $('#sBody').innerHTML =
-        '<div class="grid g4">' + kpi2('Connection', status[0], '', status[1] === 'green' ? '#15803d' : status[1] === 'red' ? '#dc3c3d' : '#b45309', '', 'wa') +
-        kpi2('Bheje (7 din)', cnt('sent'), 'Sheet mein pahunche', '#15803d', '', 'check') + kpi2('Line mein', cnt('queued') + cnt('sending'), 'Bhejne ka time aane par jayenge', '#257de0', '', 'repeat') +
-        kpi2('Fail', cnt('failed'), cnt('failed') ? '<a href="#/messages">Dekho</a>' : 'Sab theek', '#dc3c3d', '', 'x') + '</div>' +
-        '<div class="' + (status[1] === 'green' ? 'info' : 'warn') + ' mt">' + esc(status[2]) + '</div>' +
-        '<div class="card mt"><div class="hd"><h3>Getgabs se WhatsApp connect karo (ek baar, ~10 minute)</h3>' + pill('Sheet bridge', 'teal') + '</div><div class="bd">' +
-        '<p class="muted" style="margin-top:0">Kaise chalta hai: CRM message ko line mein lagata hai → Google Sheet ke tab mein har minute nayi row aati hai → Getgabs ki "New row" automation us row se aapka approved template bhejti hai.</p>' +
-        step(1, 'Google Sheet banao', '<p>Naya Google Sheet kholo (naam: <b>' + esc(c.name) + ' WhatsApp</b>). Getgabs isi Sheet se judega, isliye wahi Google account use karo jo Getgabs mein connect hai.</p><a class="btn sm" target="_blank" rel="noopener" href="https://sheets.new">Naya Sheet kholo</a>') +
-        step(2, 'Code paste karo (keys pehle se bhari hain)', '<p>Sheet mein <b>Extensions → Apps Script</b> kholo. Wahan jo bhi code hai use hata kar ye pura code paste karo aur Save (💾) dabao.</p><button class="btn pri sm" id="waCode">' + ic('copy') + 'Pura code copy karo</button> <span class="muted" id="waCodeMsg"></span>') +
-        step(3, '"setupBridge" Run karo', '<p>Upar function dropdown mein <b>setupBridge</b> chuno → <b>Run</b> → Google permission mangega → apna account chuno → <b>Advanced → Go to project → Allow</b>. Sheet mein har template ka tab (jaise <b>WA Appointment Confirm</b>) ban jayega. Ab ye har 1 minute mein apne aap chalega.</p>') +
-        step(4, 'Getgabs mein har tab ki automation', '<p>Getgabs mein har template Meta se approve karwao (neeche ready text hai). Phir har tab ke liye <b>Google Sheet → New row</b> automation banao:</p><ul class="wl"><li>Spreadsheet: yahi Sheet • Tab: neeche wala tab naam</li><li>WhatsApp number column: <b>Phone with 91</b></li><li>Template ke {{1}}, {{2}}… ko neeche likhe columns se map karo</li></ul>') +
-        step(5, 'Test karo', '<p>Apna number daalo aur template chuno. 1–2 minute mein Sheet mein row aayegi, phir Getgabs WhatsApp bhejega.</p><div class="frow" style="align-items:end"><div class="fld"><label>Mobile</label><input class="inp" id="waMob" inputmode="numeric" placeholder="10 digit"></div><div class="fld"><label>Template</label><select class="inp" id="waTpl">' + tpl.map(function (t) { return '<option value="' + esc(t.key) + '">' + esc(t.name) + '</option>'; }).join('') + '</select></div></div><button class="btn pri" id="waTest">' + ic('wa') + 'Test message bhejo</button><div id="waTestSt" class="mt"></div>') +
-        '</div></div>' +
-        '<div class="card mt"><div class="hd"><h3>Templates — Getgabs mein ye banao</h3></div><div class="bd"><div class="tplgrid">' +
-        tpl.map(function (t) {
-          var s = WA_SAMPLE[t.key];
-          return '<div class="tplc"><div class="tplh"><b>' + esc(t.name) + '</b>' + pill(t.active === false ? 'Band' : 'Chalu', t.active === false ? '' : 'green') + '</div><div class="muted" style="font-size:12.5px">Sheet tab: <b>' + esc(t.sheet_tab || ('WA ' + t.key)) + '</b> <button class="btn sm ghost" data-copy="' + esc(t.sheet_tab || '') + '">' + ic('copy') + '</button></div>' +
-            (s ? '<div class="wabub">' + esc(s[0]).replace(/\n/g, '<br>') + '</div><div class="map">' + s[1].map(function (k, i) { return '<span><b>{{' + (i + 1) + '}}</b> → ' + WA_COLS[k] + '</span>'; }).join('') + '</div><button class="btn sm" data-copy="' + esc(s[0]) + '">' + ic('copy') + 'Text copy</button>' : '') + '</div>';
-        }).join('') + '</div><p class="muted">Category: <b>Utility</b> chuno (appointment/reminder ke liye sasta aur jaldi approve hota hai). Lead welcome ko Marketing mein bhi daal sakte ho. Text apne hisaab se badal sakte ho — bas columns ka mapping sahi rakho.</p></div></div>' +
-        '<div class="grid g2 mt"><div class="card"><div class="hd"><h3>Keys</h3></div><div class="bd"><p class="muted" style="margin-top:0">Ye keys public mat karna.</p><b>Bridge key</b> (Google Sheet)' + codeBox(c.bridge_key) + '<div class="sp"></div><b>Webhook key</b> (calls / lead forms)' + codeBox(c.webhook_key) + '</div></div>' +
+      var stuck = M.filter(function (m) { return m.status === 'queued' && new Date(m.send_after).getTime() < Date.now() - 10 * 60000; }).length;
+      var lastFail = M.filter(function (m) { return m.status === 'failed'; })[0];
+      var active = !cfg._missing ? cfg.provider : 'sheet';
+      var st;
+      if (active === 'getgabs_api') st = cnt('sent') ? (stuck ? ['Ruk gaya hai', 'red', stuck + ' message 10 min se line mein hain. API URL / key check karein.'] : ['Getgabs API ✓', 'green', 'Messages seedha Getgabs API se ja rahe hain. Aakhri: ' + (last ? ago(last) : '—') + '.'])
+        : ['Setup baaki', 'amber', 'Neeche API key, template naam bharo aur Test karo.'];
+      else st = !last ? ['Abhi nahi juda', 'amber', 'Getgabs API (recommended) ya Google Sheet — neeche se ek chuno aur setup karo.']
+        : (Date.now() - new Date(last).getTime() < 15 * 60000 && !stuck) ? ['Sheet bridge ✓', 'green', 'Google Sheet bridge ne aakhri baar ' + ago(last) + ' message uthaya.'] : ['Ruk gaya hai', 'red', 'Sheet bridge aakhri baar ' + ago(last) + ' chala. Apps Script mein "setupBridge" dobara Run karo.'];
+      $('#sBody').innerHTML = '<div class="grid g4">' + kpi2('WhatsApp', st[0], '', st[1] === 'green' ? '#15803d' : st[1] === 'red' ? '#dc3c3d' : '#b45309', '', 'wa') +
+        kpi2('Bheje (7 din)', cnt('sent'), '', '#15803d', '', 'check') + kpi2('Line mein', cnt('queued') + cnt('sending'), 'Time aane par jayenge', '#257de0', '', 'repeat') +
+        kpi2('Fail (7 din)', cnt('failed'), cnt('failed') ? '<a href="#/messages">Dekho</a>' : 'Sab theek', '#dc3c3d', '', 'x') + '</div>' +
+        '<div class="' + (st[1] === 'green' ? 'info' : 'warn') + ' mt">' + esc(st[2]) + (lastFail && lastFail.error ? '<br><b>Aakhri error:</b> ' + esc(lastFail.error) : '') + '</div>' +
+        (cfg._missing ? '<div class="warn mt"><b>Database update baaki:</b> Getgabs API ke liye Supabase SQL Editor mein <b>8_getgabs_api.sql</b> run karein, phir ye page refresh karein.</div>' : '') +
+        '<div class="toolbar mt"><b>Kis tarike se bhejna hai?</b><div class="seg" id="waMode"><button data-m="getgabs_api"' + (mode === 'getgabs_api' ? ' class="on"' : '') + '>Getgabs API (direct)</button><button data-m="sheet"' + (mode === 'sheet' ? ' class="on"' : '') + '>Google Sheet</button></div>' +
+        (mode !== active && !cfg._missing ? '<span class="pill amber">Abhi chalu: ' + (active === 'getgabs_api' ? 'Getgabs API' : 'Google Sheet') + '</span>' : '') + '</div><div id="waBody"></div>' +
+        '<div class="grid g2 mt"><div class="card"><div class="hd"><h3>CRM keys</h3></div><div class="bd"><p class="muted" style="margin-top:0">Ye keys public mat karna.</p><b>Bridge key</b> (Google Sheet)' + codeBox(c.bridge_key) + '<div class="sp"></div><b>Webhook key</b> (calls / lead forms)' + codeBox(c.webhook_key) + '</div></div>' +
         '<div class="card"><div class="hd"><h3>Facebook / Instagram / Google lead forms</h3></div><div class="bd"><p style="margin-top:0">Make / Pabbly / Zapier: "Lead aaye to HTTP POST"</p><b>URL</b>' + codeBox(rpcUrl('capture_lead')) + '<div class="sp"></div><b>Headers</b>' + codeBox('apikey: ' + (CFG.SUPABASE_KEY || '') + '\nContent-Type: application/json') + '<div class="sp"></div><b>Body</b>' +
-        codeBox('{"p_key":"' + c.webhook_key + '","p_mobile":"{{phone}}","p_name":"{{full_name}}","p_source":"facebook","p_campaign":"{{campaign_name}}","p_branch":"Indore"}') + '</div></div></div>' +
-        '<div class="card mt"><div class="hd"><h3>Aage ke options</h3></div><div class="bd"><div class="setrow"><div class="tx"><b>Getgabs API (direct, bina Sheet)</b><small>Getgabs dashboard se API key + template API ka sample milte hi chalu hoga.</small></div>' + pill('Upcoming', 'amber') + '</div><div class="setrow"><div class="tx"><b>Meta WhatsApp Cloud API (Zeta-Connect)</b><small>Saare clients ke liye.</small></div>' + pill('Upcoming', 'amber') + '</div></div></div>';
+        codeBox('{"p_key":"' + c.webhook_key + '","p_mobile":"{{phone}}","p_name":"{{full_name}}","p_source":"facebook","p_campaign":"{{campaign_name}}","p_branch":"Indore"}') + '</div></div></div>';
+      $('#waMode').onclick = function (e) { var b = e.target.closest('button'); if (b) { S.sub.waMode = b.dataset.m; setWhatsapp(); } };
+      if (mode === 'getgabs_api') waApi(cfg, active); else waSheet(c, active, cfg);
       bindCopy();
-      $('#waCode').onclick = function () {
-        var b = this; b.disabled = true;
-        bridgeCode(c).then(function (code) { copy(code); $('#waCodeMsg').textContent = 'Copy ho gaya — ab Apps Script mein paste karo'; }).catch(function (e) { toast(errMsg(e), true); }).then(function () { b.disabled = false; });
-      };
-      var mobIn = $('#waMob'); mobIn.addEventListener('input', function () { var v = cleanMob(mobIn.value); if (v !== mobIn.value) mobIn.value = v; });
-      $('#waTest').onclick = function () {
-        var mob = cleanMob(mobIn.value), key = $('#waTpl').value, t = S.templates.filter(function (x) { return x.key === key; })[0] || {};
-        if (!/^[6-9]\d{9}$/.test(mob)) { toast('Sahi 10 digit mobile daalein', true); return; }
-        var b0 = S.branches.filter(function (b) { return b.active; })[0] || {}, d = addDays(today(), 1);
-        var vars = { name: 'Test Patient', date: fmtDate(d), time: '11:00 AM', branch: b0.name || '', map: b0.map_link || '', doctor: (S.doctors[0] || {}).name || '', clinic: c.name, source: 'test' };
-        this.disabled = true;
-        DB.ins('message_queue', { clinic_id: c.id, template_key: key, to_mobile: mob, to_name: 'Test Patient', vars: vars, status: 'queued', send_after: new Date().toISOString(), ref_type: 'test', dedupe_key: 'TEST|' + Date.now() }).then(function (m) {
-          toast('Test line mein ✓'); $('#waTest').disabled = false;
-          var box = $('#waTestSt'), n = 0;
-          (function poll() {
-            if (!document.body.contains(box)) return;
-            DB.sel('message_queue', { eq: { id: m.id } }).then(function (x) {
-              var s = (x[0] || {}).status || 'queued';
-              box.innerHTML = s === 'sent' ? '<div class="info"><b>✓ Sheet ke "' + esc(t.sheet_tab || '') + '" tab mein pahunch gaya.</b> Agar 1–2 minute mein WhatsApp nahi aaya to Getgabs ki us tab wali automation check karo.</div>'
-                : s === 'failed' ? '<div class="warn">Fail: ' + esc((x[0] || {}).error || '') + '</div>'
-                : '<div class="warn">' + (s === 'sending' ? 'Sheet mein likha ja raha hai…' : 'Line mein hai — Sheet bridge har 1 minute mein uthata hai…') + ' (' + (++n * 10) + ' sec)' + (n > 18 ? '<br>3 minute ho gaye. Apps Script mein "setupBridge" Run kiya? Executions mein error dekho.' : '') + '</div>';
-              if (s === 'queued' || s === 'sending') setTimeout(poll, 10000);
-            });
-          })();
-        }).catch(function (e) { $('#waTest').disabled = false; toast(errMsg(e), true); });
-      };
     });
+  }
+  function canEditWa() { return isSuper() || ['owner', 'admin'].indexOf(role()) > -1; }
+  function switchProvider(p) {
+    return DB.rpc('wa_config_save', { p: { provider: p } }).then(function () { toast(p === 'getgabs_api' ? 'Ab WhatsApp seedha Getgabs API se jayega ✓' : 'Ab WhatsApp Google Sheet se jayega ✓'); S.sub.waMode = p; setWhatsapp(); }).catch(function (e) { toast(errMsg(e), true); });
+  }
+
+  /* ---------- direct Getgabs API ---------- */
+  function waApi(cfg, active) {
+    if (cfg._missing) { $('#waBody').innerHTML = ''; return; }
+    var tpl = S.templates.slice().sort(function (a, b) { return Object.keys(WA_SAMPLE).indexOf(a.key) - Object.keys(WA_SAMPLE).indexOf(b.key); });
+    var ro = !canEditWa();
+    var step = function (n, t, body) { return '<div class="wstep"><div class="wn">' + n + '</div><div class="wb"><h4>' + t + '</h4>' + body + '</div></div>'; };
+    $('#waBody').innerHTML = (ro ? '<div class="warn">Sirf owner / admin ye settings badal sakte hain.</div>' : '') +
+      (active !== 'getgabs_api' ? '<div class="card"><div class="bd" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>Getgabs API abhi chalu nahi hai.</b><div class="muted">Neeche sab bhar ke Test karo, phir chalu karo. Tab tak messages purane tarike se jayenge.</div></div><button class="btn pri" id="waOnApi"' + (ro ? ' disabled' : '') + '>Getgabs API chalu karo</button></div></div>' : '') +
+      '<div class="card mt"><div class="hd"><h3>Getgabs API se direct connect</h3>' + pill(active === 'getgabs_api' ? 'Chalu' : 'Band', active === 'getgabs_api' ? 'green' : '') + '</div><div class="bd">' +
+      '<p class="muted" style="margin-top:0">Kaise chalta hai: CRM har minute line wale messages seedha Getgabs API ko bhejta hai — koi Sheet nahi. API key sirf database mein save hoti hai, kisi screen par poori nahi dikhti.</p>' +
+      step(1, 'Getgabs API details', '<div class="frow"><div class="fld"><label>API key <span class="req">*</span></label><input class="inp" id="gKey" type="password" autocomplete="off" placeholder="' + esc(cfg.has_key ? 'Save hai (' + cfg.key_hint + ') — badalna ho to nayi paste karo' : 'Getgabs › Settings › Developer Tools › API Keys › copy') + '"' + (ro ? ' disabled' : '') + '><div class="hint">' + (cfg.has_key ? '✓ Key save hai: ' + esc(cfg.key_hint) : 'Getgabs mein 👁 dabake poori key copy karo aur yahan paste karo') + '</div></div>' +
+        '<div class="fld"><label>Campaign ID</label><input class="inp" id="gCamp" value="' + esc(cfg.campaign_id || '') + '" placeholder="Getgabs › Campaign Lists › Campaign ID"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs API se bheje messages ki report isi campaign mein dikhti hai</div></div></div>' +
+        '<div class="frow"><div class="fld"><label>Template API URL <span class="req">*</span></label><input class="inp" id="gUrl" value="' + esc(cfg.api_url || '') + '" placeholder="https://app.getgabs.com/…"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs › Developer Tools › "API Documentation on Postman" › <b>Send Template Message</b> wala URL</div></div>' +
+        '<div class="fld"><label>Template language code</label><input class="inp" id="gLang" value="' + esc(cfg.lang || 'en') + '" placeholder="en"' + (ro ? ' disabled' : '') + '><div class="hint">Jo language template approve karte waqt chuni thi: en, en_US, hi …</div></div></div>' +
+        '<details class="adv"><summary>Advanced: request body (Getgabs docs ke hisaab se badal sakte ho)</summary><p class="muted">Ye placeholders apne aap bhar jayenge: <code>{{api_key}}</code> <code>{{campaign_id}}</code> <code>{{to}}</code> (91 ke saath) <code>{{to10}}</code> <code>{{template}}</code> <code>{{lang}}</code> <code>{{name}}</code> <code>{{1}}</code> <code>{{2}}</code>… aur <code>{{params}}</code> = [{"type":"text","text":"…"}, …], <code>{{params_list}}</code> = ["…","…"]</p>' +
+        '<textarea class="inp mono" id="gBody" rows="16"' + (ro ? ' disabled' : '') + '>' + esc(cfg.body_tpl || cfg.default_body) + '</textarea><div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="gBodyDef"' + (ro ? ' disabled' : '') + '>Default body wapas lao</button></div>' +
+        '<label class="lbl mt">Extra headers (JSON)</label><input class="inp mono" id="gHdr" value="' + esc(JSON.stringify(cfg.headers || {})) + '"' + (ro ? ' disabled' : '') + '></details>' +
+        '<button class="btn pri mt" id="gSave"' + (ro ? ' disabled' : '') + '>Save</button>') +
+      step(2, 'Har template ka Getgabs naam', '<p>Getgabs mein jo template <b>approve</b> hua hai uska exact naam likho (jaise <code>appointment_confirm</code>). Variables ka order wahi rakho jo template mein {{1}}, {{2}}… hai. Jis template ka naam khaali hoga woh message nahi jayega.</p>' +
+        '<div class="tblwrap"><table class="tbl watbl"><thead><tr><th>CRM message</th><th>Getgabs template naam</th><th>Variables ({{1}}, {{2}} …)</th><th>Chalu</th></tr></thead><tbody>' +
+        tpl.map(function (t) {
+          var ps = (t.wa_params && t.wa_params.length ? t.wa_params : (WA_SAMPLE[t.key] || [0, ['name']])[1]);
+          return '<tr data-k="' + esc(t.key) + '"><td><b>' + esc(t.name) + '</b>' + (WA_SAMPLE[t.key] ? '<br><button class="btn sm ghost" data-copy="' + esc(WA_SAMPLE[t.key][0]) + '">' + ic('copy') + 'Ready text</button>' : '') + '</td>' +
+            '<td><input class="inp wan" value="' + esc(t.wa_name || '') + '" placeholder="approved_template_name"' + (ro ? ' disabled' : '') + '></td>' +
+            '<td><input class="inp wap" value="' + esc(ps.join(', ')) + '"' + (ro ? ' disabled' : '') + '><div class="hint">' + ps.map(function (k, i) { return '{{' + (i + 1) + '}}=' + ((WA_KEYS.filter(function (x) { return x[0] === k; })[0] || [k, k])[1]); }).join(' • ') + '</div></td>' +
+            '<td><label class="sw"><input type="checkbox" class="waa"' + (t.active !== false ? ' checked' : '') + (ro ? ' disabled' : '') + '><span></span></label></td></tr>';
+        }).join('') + '</tbody></table></div><p class="muted">Variables mein ye likh sakte ho: ' + WA_KEYS.map(function (x) { return '<code>' + x[0] + '</code>'; }).join(' ') + ' (comma se alag). Har badlav apne aap save hota hai.</p>') +
+      step(3, 'Test karo', '<p>Apna number daalo aur template chuno. Ye turant Getgabs API ko bhejega aur Getgabs ka asli jawab neeche dikhayega.</p><div class="frow" style="align-items:end"><div class="fld"><label>Mobile</label><input class="inp" id="gMob" inputmode="numeric" placeholder="10 digit"></div><div class="fld"><label>Template</label><select class="inp" id="gTpl">' + (function () { var f = (tpl.filter(function (t) { return t.wa_name; })[0] || {}).key; return tpl.map(function (t) { return '<option value="' + esc(t.key) + '"' + (t.key === f ? ' selected' : '') + '>' + esc(t.name) + (t.wa_name ? '' : ' (naam baaki)') + '</option>'; }).join(''); })() + '</select></div></div><button class="btn pri" id="gTest"' + (ro ? ' disabled' : '') + '>' + ic('wa') + 'Test bhejo</button><div id="gTestOut" class="mt"></div>') +
+      (active === 'getgabs_api' ? '<div class="wstep"><div class="wn">✓</div><div class="wb"><h4>Chalu hai</h4><p class="muted">Wapas Sheet par jana ho: <button class="btn sm" id="waOnSheet"' + (ro ? ' disabled' : '') + '>Google Sheet par wapas</button></p></div></div>' :
+        step(4, 'Chalu karo', '<p>Test mein WhatsApp aa gaya? To ab chalu karo — iske baad saare confirm, reminder aur follow-up messages seedha API se jayenge (Sheet bridge apne aap ruk jayega).</p><button class="btn pri" id="waOnApi2"' + (ro ? ' disabled' : '') + '>Getgabs API chalu karo</button>')) +
+      '</div></div>';
+    ['#waOnApi', '#waOnApi2'].forEach(function (s) { var b = $(s); if (b) b.onclick = function () { if (!cfg.has_key) { toast('Pehle API key aur URL save karo', true); return; } switchProvider('getgabs_api'); }; });
+    var bs = $('#waOnSheet'); if (bs) bs.onclick = function () { switchProvider('sheet'); };
+    if (ro) return;
+    $('#gBodyDef').onclick = function () { $('#gBody').value = cfg.default_body; toast('Default body lag gayi — Save dabao'); };
+    $('#gSave').onclick = function () {
+      var hdr; try { hdr = JSON.parse($('#gHdr').value || '{}'); } catch (e) { toast('Headers sahi JSON nahi hain', true); return; }
+      var url = $('#gUrl').value.trim();
+      if (url && !/^https:\/\//.test(url)) { toast('URL https:// se shuru hona chahiye', true); return; }
+      var p = { api_url: url, campaign_id: $('#gCamp').value.trim(), lang: $('#gLang').value.trim() || 'en', body_tpl: $('#gBody').value, headers: hdr };
+      var k = $('#gKey').value.trim(); if (k) p.api_key = k;
+      var b = this; b.disabled = true;
+      DB.rpc('wa_config_save', { p: p }).then(function () { toast('Getgabs settings save ✓'); setWhatsapp(); }).catch(function (e) { b.disabled = false; toast(errMsg(e), true); });
+    };
+    $$('.watbl tr[data-k]').forEach(function (tr) {
+      var t = S.templates.filter(function (x) { return x.key === tr.dataset.k; })[0]; if (!t) return;
+      var save = function () {
+        var ps = $('.wap', tr).value.split(/[,\s]+/).map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
+        var bad = ps.filter(function (k) { return !WA_KEYS.some(function (x) { return x[0] === k; }); });
+        if (bad.length) { toast('Ye variable nahi hai: ' + bad.join(', '), true); return; }
+        var patch = { wa_name: $('.wan', tr).value.trim() || null, wa_params: ps.length ? ps : null, active: $('.waa', tr).checked };
+        DB.upd('templates', t.id, patch).then(function () { Object.assign(t, patch); $('.hint', tr).textContent = ps.map(function (k, i) { return '{{' + (i + 1) + '}}=' + WA_KEYS.filter(function (x) { return x[0] === k; })[0][1]; }).join(' • '); toast(t.name + ': save ✓'); }).catch(function (e) { toast(errMsg(e), true); });
+      };
+      $('.wan', tr).onchange = save; $('.wap', tr).onchange = save; $('.waa', tr).onchange = save;
+    });
+    var mob = $('#gMob'); mob.addEventListener('input', function () { var v = cleanMob(mob.value); if (v !== mob.value) mob.value = v; });
+    $('#gTest').onclick = function () {
+      var m = cleanMob(mob.value), b = this, out = $('#gTestOut');
+      if (!/^[6-9]\d{9}$/.test(m)) { toast('Sahi 10 digit mobile daalein', true); return; }
+      b.disabled = true; out.innerHTML = '<div class="warn">Getgabs ko bhej rahe hain…</div>';
+      DB.rpc('wa_test', { p_mobile: m, p_template: $('#gTpl').value }).then(function (r) {
+        var n = 0, sent = '<details class="adv"><summary>Getgabs ko bheja gaya request</summary><pre class="code" style="white-space:pre-wrap">' + esc(JSON.stringify(r.body, null, 2)) + '</pre></details>';
+        (function poll() {
+          DB.rpc('wa_test_result', { p_req: r.req_id }).then(function (x) {
+            if (!x.done) {
+              if (++n > 20) { b.disabled = false; out.innerHTML = '<div class="warn">Getgabs se 40 sec mein jawab nahi aaya. URL sahi hai? Thodi der baad dobara Test karo.</div>' + sent; return; }
+              out.innerHTML = '<div class="warn">Jawab ka intezaar… (' + n * 2 + ' sec)</div>' + sent; setTimeout(poll, 2000); return;
+            }
+            b.disabled = false;
+            var ok = x.status >= 200 && x.status < 300 && !/"(status|success)"\s*:\s*(false|"false"|"error"|"failed"|0)/i.test(x.content || '') && !/"error"\s*:\s*(true|\{|"[^"]+")/i.test(x.content || '');
+            out.innerHTML = '<div class="' + (ok ? 'info' : 'warn') + '"><b>' + (ok ? '✓ Getgabs ne accept kiya (HTTP ' + x.status + ').' : '✗ Getgabs ne mana kiya' + (x.status ? ' (HTTP ' + x.status + ')' : '') + '.') + '</b> ' +
+              (ok ? 'Phone par WhatsApp check karo. Aa gaya to "Getgabs API chalu karo" dabao.' : 'Neeche Getgabs ka jawab padho — aksar template naam, language code, URL ya variables ki ginti galat hoti hai.') + '</div>' +
+              '<label class="lbl mt">Getgabs ka jawab</label><pre class="code" style="white-space:pre-wrap">' + esc(x.content || x.error || '(khaali)') + '</pre>' + sent;
+          }).catch(function (e) { b.disabled = false; out.innerHTML = '<div class="warn">' + esc(errMsg(e)) + '</div>'; });
+        })();
+      }).catch(function (e) { b.disabled = false; out.innerHTML = '<div class="warn">' + esc(errMsg(e)) + '</div>'; });
+    };
+  }
+
+  /* ---------- Google Sheet bridge ---------- */
+  function waSheet(c, active, cfg) {
+    var tpl = S.templates.slice().sort(function (a, b) { return Object.keys(WA_SAMPLE).indexOf(a.key) - Object.keys(WA_SAMPLE).indexOf(b.key); });
+    var step = function (n, t, body) { return '<div class="wstep"><div class="wn">' + n + '</div><div class="wb"><h4>' + t + '</h4>' + body + '</div></div>'; };
+    $('#waBody').innerHTML = (active === 'getgabs_api' ? '<div class="card"><div class="bd" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>Abhi Getgabs API chalu hai.</b><div class="muted">Sheet bridge tab tak kuch nahi uthayega jab tak aap wapas Sheet par switch nahi karte.</div></div><button class="btn" id="waOnSheet2"' + (canEditWa() ? '' : ' disabled') + '>Google Sheet par switch karo</button></div></div>' : '') +
+      '<div class="card mt"><div class="hd"><h3>Google Sheet se connect (Getgabs "New row" automation)</h3>' + pill(active === 'sheet' ? 'Chalu' : 'Band', active === 'sheet' ? 'green' : '') + '</div><div class="bd">' +
+      '<p class="muted" style="margin-top:0">CRM message line mein lagata hai → Google Sheet ke tab mein har minute nayi row → Getgabs ki "New row" automation template bhejti hai.</p>' +
+      step(1, 'Google Sheet banao', '<p>Naya Google Sheet kholo (naam: <b>' + esc(c.name) + ' WhatsApp</b>), wahi Google account jo Getgabs se juda hai.</p><a class="btn sm" target="_blank" rel="noopener" href="https://sheets.new">Naya Sheet kholo</a>') +
+      step(2, 'Code paste karo (keys pehle se bhari hain)', '<p><b>Extensions → Apps Script</b> → purana code hatao → ye paste → Save.</p><button class="btn pri sm" id="waCode">' + ic('copy') + 'Pura code copy karo</button> <span class="muted" id="waCodeMsg"></span>') +
+      step(3, '"setupBridge" Run karo', '<p>Dropdown mein <b>setupBridge</b> → <b>Run</b> → Allow. Har template ka tab ban jayega, har 1 minute chalega.</p>') +
+      step(4, 'Getgabs mein har tab ki automation', '<p>Google Sheet → New row. Number column: <b>Phone with 91</b>. Tab naam aur variables neeche hain.</p><div class="tplgrid">' +
+        tpl.map(function (t) { var s = WA_SAMPLE[t.key]; return '<div class="tplc"><div class="tplh"><b>' + esc(t.name) + '</b></div><div class="muted" style="font-size:12.5px">Tab: <b>' + esc(t.sheet_tab || '') + '</b></div>' + (s ? '<div class="wabub">' + esc(s[0]).replace(/\n/g, '<br>') + '</div><div class="map">' + s[1].map(function (k, i) { return '<span><b>{{' + (i + 1) + '}}</b> → ' + WA_COLS[k] + '</span>'; }).join('') + '</div><button class="btn sm" data-copy="' + esc(s[0]) + '">' + ic('copy') + 'Text copy</button>' : '') + '</div>'; }).join('') + '</div>') +
+      '</div></div>';
+    var b2 = $('#waOnSheet2'); if (b2) b2.onclick = function () { switchProvider('sheet'); };
+    $('#waCode').onclick = function () {
+      var b = this; b.disabled = true;
+      bridgeCode(c).then(function (code) { copy(code); $('#waCodeMsg').textContent = 'Copy ho gaya — Apps Script mein paste karo'; }).catch(function (e) { toast(errMsg(e), true); }).then(function () { b.disabled = false; });
+    };
+    bindCopy();
   }
   function setExport() {
     var items = [['leads', 'Leads'], ['patients', 'Patients'], ['appointments', 'Appointments'], ['followups', 'Follow-ups'], ['message_queue', 'WhatsApp messages']];
