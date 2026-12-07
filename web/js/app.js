@@ -1279,23 +1279,89 @@
       DB.rpc('track_call', { p_key: S.clinic.webhook_key, p_caller: m, p_called: t.number, p_kind: 'call' }).then(function (r) { toast(String(r)); }).catch(function (e) { toast(errMsg(e), true); });
     };
   }
+  /* WhatsApp connector: Supabase queue -> Google Sheet (Apps Script, every 1 min) -> Getgabs "New row" automation */
+  var WA_COLS = { name: 'Patient / Lead Name', date: 'Date', time: 'Time', branch: 'Branch', map: 'Map Link', doctor: 'Doctor', clinic: 'Clinic' };
+  var WA_SAMPLE = {
+    lead_welcome: ['Namaste {{1}} ji 🙏 {{2}} se sampark karne ke liye dhanyavaad. Appointment book karne ke liye is message ka reply karein ya call karein.', ['name', 'clinic']],
+    appt_confirm: ['Namaste {{1}} ji, aapka appointment {{2}} ko {{3}} baje {{4}} mein confirm ho gaya hai ✅\nLocation: {{5}}\nKripya 10 minute pehle pahunchein. – {{6}}', ['name', 'date', 'time', 'branch', 'map', 'clinic']],
+    appt_1day: ['Reminder 🔔 Namaste {{1}} ji, kal {{2}} ko {{3}} baje {{4}} mein aapka appointment hai.\nLocation: {{5}}', ['name', 'date', 'time', 'branch', 'map']],
+    appt_2hr: ['Namaste {{1}} ji, aaj {{2}} baje {{3}} mein aapka appointment hai. Hum aapka intezaar kar rahe hain 🙏\nLocation: {{4}}', ['name', 'time', 'branch', 'map']],
+    followup_1day: ['Namaste {{1}} ji, kal {{2}} ko aapka follow-up checkup hai — {{3}}.\nLocation: {{4}}\nTime ke liye reply karein.', ['name', 'date', 'branch', 'map']],
+    appt_missed: ['Namaste {{1}} ji, aaj aap {{2}} mein appointment par nahi aa paaye. Naya time book karne ke liye is message ka reply karein. – {{3}}', ['name', 'branch', 'clinic']]
+  };
+  function bridgeCode(c) {
+    return fetch('bridge/SheetBridge.gs', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('code file nahi mili'); return r.text(); }).then(function (t) {
+      return t.replace(/const SUPABASE_URL = '[^']*';/, "const SUPABASE_URL = '" + (CFG.SUPABASE_URL || '') + "';")
+        .replace(/const SUPABASE_KEY = '[^']*';/, "const SUPABASE_KEY = '" + (CFG.SUPABASE_KEY || '') + "';")
+        .replace(/const BRIDGE_KEY\s*= '[^']*';/, "const BRIDGE_KEY   = '" + c.bridge_key + "';");
+    });
+  }
   function setWhatsapp() {
-    var c = S.clinic;
-    $('#sBody').innerHTML = '<div class="grid g2"><div class="card"><div class="hd"><h3>Connector</h3></div><div class="bd">' +
-      '<div class="setrow"><div class="tx"><b>Sheet bridge (Getgabs)</b><small>Abhi wala tarika: app Google Sheet ke tab mein row daalega, Getgabs wahan se template bhejega.</small></div>' + pill('Active', 'green') + '</div>' +
-      '<div class="setrow"><div class="tx"><b>Getgabs API (direct)</b><small>Getgabs se API key aur docs milte hi chalu hoga.</small></div>' + pill('Upcoming', 'amber') + '</div>' +
-      '<div class="setrow"><div class="tx"><b>Meta WhatsApp Cloud API</b><small>Zeta-Connect ke saare clients ke liye.</small></div>' + pill('Upcoming', 'amber') + '</div></div></div>' +
-      '<div class="card"><div class="hd"><h3>Keys</h3></div><div class="bd"><p class="muted" style="margin-top:0">Ye keys kisi ko public mat karna. Sirf MacroDroid, Sheet bridge aur lead form tools mein daalo.</p><b>Webhook key</b> (calls aur lead forms)' + codeBox(c.webhook_key) + '<div class="sp"></div><b>Bridge key</b> (Google Sheet bridge)' + codeBox(c.bridge_key) + '</div></div></div>' +
-      '<div class="card mt"><div class="hd"><h3>Sheet bridge setup (5 minute)</h3></div><div class="bd"><ol style="padding-left:18px;line-height:1.8;margin-top:0">' +
-      '<li>Ek Google Sheet kholo (ya Patidar wali) → Extensions → Apps Script.</li><li>Repo ki <b>bridge/SheetBridge.gs</b> file ka code paste karo, upar ye 3 cheezein bharo:</li></ol>' +
-      codeBox("const SUPABASE_URL = '" + (CFG.SUPABASE_URL || '') + "';\nconst SUPABASE_KEY = '" + (CFG.SUPABASE_KEY || '') + "';\nconst BRIDGE_KEY = '" + c.bridge_key + "';") +
-      '<ol start="3" style="padding-left:18px;line-height:1.8"><li><b>setupBridge</b> chuno → Run → Allow. Har template ka tab ban jayega aur har 5 minute mein messages aayenge.</li>' +
-      '<li>Getgabs mein har tab ke liye "New row" automation banao (number column: <b>Phone with 91</b>), apna approved template chuno.</li></ol></div></div>' +
-      '<div class="card mt"><div class="hd"><h3>Facebook / Instagram / Google lead forms</h3></div><div class="bd"><p style="margin-top:0">Make, Pabbly ya Zapier mein "Lead aaye to HTTP request" banao:</p>' +
-      '<b>URL (POST)</b>' + codeBox(rpcUrl('capture_lead')) + '<div class="sp"></div><b>Headers</b>' + codeBox('apikey: ' + (CFG.SUPABASE_KEY || '') + '\nContent-Type: application/json') + '<div class="sp"></div><b>Body</b>' +
-      codeBox('{"p_key":"' + c.webhook_key + '","p_mobile":"{{phone}}","p_name":"{{full_name}}","p_source":"facebook","p_campaign":"{{campaign_name}}","p_branch":"Indore"}') +
-      '<p class="muted">p_source: facebook / instagram / google. p_branch: branch ke naam ka koi hissa.</p></div></div>';
-    bindCopy();
+    var c = S.clinic, since = new Date(Date.now() - 7 * 864e5).toISOString();
+    return Promise.all([
+      DB.sel('message_queue', { eq: { clinic_id: c.id }, gte: { created_at: since }, order: ['created_at', false], limit: 2000 }),
+      DB.sel('message_queue', { eq: { clinic_id: c.id }, gt: { picked_at: '2000-01-01' }, order: ['picked_at', false], limit: 1 })
+    ]).then(function (r) {
+      var M = r[0], last = r[1][0] ? r[1][0].picked_at : null, mins = last ? (Date.now() - new Date(last).getTime()) / 60000 : null;
+      var stuck = M.filter(function (m) { return m.status === 'queued' && new Date(m.send_after).getTime() < Date.now() - 10 * 60000; }).length;
+      var cnt = function (s) { return M.filter(function (m) { return m.status === s; }).length; };
+      var live = last && mins < 15 && !stuck;
+      var status = !last ? ['Abhi nahi juda', 'amber', 'Neeche ke 5 steps karo. Pehla message Sheet mein jaate hi yahan "Connected" dikhega.']
+        : live ? ['Connected ✓', 'green', 'Sheet bridge ne aakhri baar ' + ago(last) + ' message uthaya.']
+        : ['Ruk gaya hai', 'red', 'Aakhri baar ' + ago(last) + ' chala. ' + (stuck ? stuck + ' message 10 min se zyada se wait kar rahe hain. ' : '') + 'Apps Script mein "setupBridge" dobara Run karo.'];
+      var tpl = S.templates.slice().sort(function (a, b) { return Object.keys(WA_SAMPLE).indexOf(a.key) - Object.keys(WA_SAMPLE).indexOf(b.key); });
+      var step = function (n, t, body) { return '<div class="wstep"><div class="wn">' + n + '</div><div class="wb"><h4>' + t + '</h4>' + body + '</div></div>'; };
+      $('#sBody').innerHTML =
+        '<div class="grid g4">' + kpi2('Connection', status[0], '', status[1] === 'green' ? '#15803d' : status[1] === 'red' ? '#dc3c3d' : '#b45309', '', 'wa') +
+        kpi2('Bheje (7 din)', cnt('sent'), 'Sheet mein pahunche', '#15803d', '', 'check') + kpi2('Line mein', cnt('queued') + cnt('sending'), 'Bhejne ka time aane par jayenge', '#257de0', '', 'repeat') +
+        kpi2('Fail', cnt('failed'), cnt('failed') ? '<a href="#/messages">Dekho</a>' : 'Sab theek', '#dc3c3d', '', 'x') + '</div>' +
+        '<div class="' + (status[1] === 'green' ? 'info' : 'warn') + ' mt">' + esc(status[2]) + '</div>' +
+        '<div class="card mt"><div class="hd"><h3>Getgabs se WhatsApp connect karo (ek baar, ~10 minute)</h3>' + pill('Sheet bridge', 'teal') + '</div><div class="bd">' +
+        '<p class="muted" style="margin-top:0">Kaise chalta hai: CRM message ko line mein lagata hai → Google Sheet ke tab mein har minute nayi row aati hai → Getgabs ki "New row" automation us row se aapka approved template bhejti hai.</p>' +
+        step(1, 'Google Sheet banao', '<p>Naya Google Sheet kholo (naam: <b>' + esc(c.name) + ' WhatsApp</b>). Getgabs isi Sheet se judega, isliye wahi Google account use karo jo Getgabs mein connect hai.</p><a class="btn sm" target="_blank" rel="noopener" href="https://sheets.new">Naya Sheet kholo</a>') +
+        step(2, 'Code paste karo (keys pehle se bhari hain)', '<p>Sheet mein <b>Extensions → Apps Script</b> kholo. Wahan jo bhi code hai use hata kar ye pura code paste karo aur Save (💾) dabao.</p><button class="btn pri sm" id="waCode">' + ic('copy') + 'Pura code copy karo</button> <span class="muted" id="waCodeMsg"></span>') +
+        step(3, '"setupBridge" Run karo', '<p>Upar function dropdown mein <b>setupBridge</b> chuno → <b>Run</b> → Google permission mangega → apna account chuno → <b>Advanced → Go to project → Allow</b>. Sheet mein har template ka tab (jaise <b>WA Appointment Confirm</b>) ban jayega. Ab ye har 1 minute mein apne aap chalega.</p>') +
+        step(4, 'Getgabs mein har tab ki automation', '<p>Getgabs mein har template Meta se approve karwao (neeche ready text hai). Phir har tab ke liye <b>Google Sheet → New row</b> automation banao:</p><ul class="wl"><li>Spreadsheet: yahi Sheet • Tab: neeche wala tab naam</li><li>WhatsApp number column: <b>Phone with 91</b></li><li>Template ke {{1}}, {{2}}… ko neeche likhe columns se map karo</li></ul>') +
+        step(5, 'Test karo', '<p>Apna number daalo aur template chuno. 1–2 minute mein Sheet mein row aayegi, phir Getgabs WhatsApp bhejega.</p><div class="frow" style="align-items:end"><div class="fld"><label>Mobile</label><input class="inp" id="waMob" inputmode="numeric" placeholder="10 digit"></div><div class="fld"><label>Template</label><select class="inp" id="waTpl">' + tpl.map(function (t) { return '<option value="' + esc(t.key) + '">' + esc(t.name) + '</option>'; }).join('') + '</select></div></div><button class="btn pri" id="waTest">' + ic('wa') + 'Test message bhejo</button><div id="waTestSt" class="mt"></div>') +
+        '</div></div>' +
+        '<div class="card mt"><div class="hd"><h3>Templates — Getgabs mein ye banao</h3></div><div class="bd"><div class="tplgrid">' +
+        tpl.map(function (t) {
+          var s = WA_SAMPLE[t.key];
+          return '<div class="tplc"><div class="tplh"><b>' + esc(t.name) + '</b>' + pill(t.active === false ? 'Band' : 'Chalu', t.active === false ? '' : 'green') + '</div><div class="muted" style="font-size:12.5px">Sheet tab: <b>' + esc(t.sheet_tab || ('WA ' + t.key)) + '</b> <button class="btn sm ghost" data-copy="' + esc(t.sheet_tab || '') + '">' + ic('copy') + '</button></div>' +
+            (s ? '<div class="wabub">' + esc(s[0]).replace(/\n/g, '<br>') + '</div><div class="map">' + s[1].map(function (k, i) { return '<span><b>{{' + (i + 1) + '}}</b> → ' + WA_COLS[k] + '</span>'; }).join('') + '</div><button class="btn sm" data-copy="' + esc(s[0]) + '">' + ic('copy') + 'Text copy</button>' : '') + '</div>';
+        }).join('') + '</div><p class="muted">Category: <b>Utility</b> chuno (appointment/reminder ke liye sasta aur jaldi approve hota hai). Lead welcome ko Marketing mein bhi daal sakte ho. Text apne hisaab se badal sakte ho — bas columns ka mapping sahi rakho.</p></div></div>' +
+        '<div class="grid g2 mt"><div class="card"><div class="hd"><h3>Keys</h3></div><div class="bd"><p class="muted" style="margin-top:0">Ye keys public mat karna.</p><b>Bridge key</b> (Google Sheet)' + codeBox(c.bridge_key) + '<div class="sp"></div><b>Webhook key</b> (calls / lead forms)' + codeBox(c.webhook_key) + '</div></div>' +
+        '<div class="card"><div class="hd"><h3>Facebook / Instagram / Google lead forms</h3></div><div class="bd"><p style="margin-top:0">Make / Pabbly / Zapier: "Lead aaye to HTTP POST"</p><b>URL</b>' + codeBox(rpcUrl('capture_lead')) + '<div class="sp"></div><b>Headers</b>' + codeBox('apikey: ' + (CFG.SUPABASE_KEY || '') + '\nContent-Type: application/json') + '<div class="sp"></div><b>Body</b>' +
+        codeBox('{"p_key":"' + c.webhook_key + '","p_mobile":"{{phone}}","p_name":"{{full_name}}","p_source":"facebook","p_campaign":"{{campaign_name}}","p_branch":"Indore"}') + '</div></div></div>' +
+        '<div class="card mt"><div class="hd"><h3>Aage ke options</h3></div><div class="bd"><div class="setrow"><div class="tx"><b>Getgabs API (direct, bina Sheet)</b><small>Getgabs dashboard se API key + template API ka sample milte hi chalu hoga.</small></div>' + pill('Upcoming', 'amber') + '</div><div class="setrow"><div class="tx"><b>Meta WhatsApp Cloud API (Zeta-Connect)</b><small>Saare clients ke liye.</small></div>' + pill('Upcoming', 'amber') + '</div></div></div>';
+      bindCopy();
+      $('#waCode').onclick = function () {
+        var b = this; b.disabled = true;
+        bridgeCode(c).then(function (code) { copy(code); $('#waCodeMsg').textContent = 'Copy ho gaya — ab Apps Script mein paste karo'; }).catch(function (e) { toast(errMsg(e), true); }).then(function () { b.disabled = false; });
+      };
+      var mobIn = $('#waMob'); mobIn.addEventListener('input', function () { var v = cleanMob(mobIn.value); if (v !== mobIn.value) mobIn.value = v; });
+      $('#waTest').onclick = function () {
+        var mob = cleanMob(mobIn.value), key = $('#waTpl').value, t = S.templates.filter(function (x) { return x.key === key; })[0] || {};
+        if (!/^[6-9]\d{9}$/.test(mob)) { toast('Sahi 10 digit mobile daalein', true); return; }
+        var b0 = S.branches.filter(function (b) { return b.active; })[0] || {}, d = addDays(today(), 1);
+        var vars = { name: 'Test Patient', date: fmtDate(d), time: '11:00 AM', branch: b0.name || '', map: b0.map_link || '', doctor: (S.doctors[0] || {}).name || '', clinic: c.name, source: 'test' };
+        this.disabled = true;
+        DB.ins('message_queue', { clinic_id: c.id, template_key: key, to_mobile: mob, to_name: 'Test Patient', vars: vars, status: 'queued', send_after: new Date().toISOString(), ref_type: 'test', dedupe_key: 'TEST|' + Date.now() }).then(function (m) {
+          toast('Test line mein ✓'); $('#waTest').disabled = false;
+          var box = $('#waTestSt'), n = 0;
+          (function poll() {
+            if (!document.body.contains(box)) return;
+            DB.sel('message_queue', { eq: { id: m.id } }).then(function (x) {
+              var s = (x[0] || {}).status || 'queued';
+              box.innerHTML = s === 'sent' ? '<div class="info"><b>✓ Sheet ke "' + esc(t.sheet_tab || '') + '" tab mein pahunch gaya.</b> Agar 1–2 minute mein WhatsApp nahi aaya to Getgabs ki us tab wali automation check karo.</div>'
+                : s === 'failed' ? '<div class="warn">Fail: ' + esc((x[0] || {}).error || '') + '</div>'
+                : '<div class="warn">' + (s === 'sending' ? 'Sheet mein likha ja raha hai…' : 'Line mein hai — Sheet bridge har 1 minute mein uthata hai…') + ' (' + (++n * 10) + ' sec)' + (n > 18 ? '<br>3 minute ho gaye. Apps Script mein "setupBridge" Run kiya? Executions mein error dekho.' : '') + '</div>';
+              if (s === 'queued' || s === 'sending') setTimeout(poll, 10000);
+            });
+          })();
+        }).catch(function (e) { $('#waTest').disabled = false; toast(errMsg(e), true); });
+      };
+    });
   }
   function setExport() {
     var items = [['leads', 'Leads'], ['patients', 'Patients'], ['appointments', 'Appointments'], ['followups', 'Follow-ups'], ['message_queue', 'WhatsApp messages']];

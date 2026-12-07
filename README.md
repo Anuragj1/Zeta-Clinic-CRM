@@ -4,7 +4,7 @@ Clinics ke liye ek hi app: **Leads CRM** (Facebook / Instagram / Google / call),
 
 - Frontend: plain HTML / CSS / JS (`web/`), koi build step nahi. Netlify par seedha chalta hai.
 - Backend: Supabase (Postgres + login + Row Level Security), saara logic `supabase/schema.sql` mein.
-- WhatsApp: abhi **Sheet bridge** (`bridge/SheetBridge.gs`) → Google Sheet → Getgabs. Getgabs API milte hi direct.
+- WhatsApp: abhi **Sheet bridge** (`web/bridge/SheetBridge.gs`) → Google Sheet → Getgabs. Getgabs API milte hi direct.
 
 ---
 
@@ -61,7 +61,7 @@ Link: apni app ka link + `admin.html` (jaise `https://zeta-clinic-crm.netlify.ap
 
 ## WhatsApp (Getgabs) jodna: Sheet bridge
 1. Ek Google Sheet kholo → **Extensions → Apps Script**.
-2. `bridge/SheetBridge.gs` ka code paste karo. Upar ki 3 lines app ke **Settings → WhatsApp connector** page se copy karo (URL, publishable key, bridge key).
+2. `web/bridge/SheetBridge.gs` ka code paste karo. Upar ki 3 lines app ke **Settings → WhatsApp connector** page se copy karo (URL, publishable key, bridge key).
 3. Toolbar mein **setupBridge** chuno → **Run** → Allow.
 4. Har template ka apna tab banega (WA Lead Welcome, WA Appointment Confirm, WA Appointment 1 Day, WA Appointment 2 Hr, WA Follow-up, WA Missed).
 5. Getgabs mein **har tab** ke liye Google Sheet automation: trigger **New row**, number column **Phone with 91**, apna approved template, variables map karo (Patient / Lead Name, Date, Time, Branch, Choose Clinic Location).
@@ -97,7 +97,7 @@ web/                 app (Netlify par yahi publish hota hai)
   js/app.js          saari screens
 supabase/schema.sql  tables, security, reminders, leads, bridge functions
 supabase/cron.sql    har 5 minute reminder job
-bridge/SheetBridge.gs  Google Sheet bridge for Getgabs
+web/bridge/SheetBridge.gs  Google Sheet bridge for Getgabs
 ```
 
 Demo dekhne ke liye (bina login, sample data): app link ke aage `?demo=1` lagao.
