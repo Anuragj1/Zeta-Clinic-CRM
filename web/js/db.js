@@ -1,0 +1,223 @@
+/* =====================================================================
+   Data layer. Two engines with the same API:
+   - Live: Supabase (Postgres + Row Level Security)
+   - Demo: in-browser sample data (no Supabase set, or ?demo=1 in the URL)
+   Query spec for sel(): { eq, neq, in, gte, lte, gt, lt, isNull, search:{cols,q}, order:[col, asc], limit, join:{alias:[table, fkCol]} }
+   ===================================================================== */
+(function () {
+  var C = window.ZETA_CONFIG || {};
+  var DEMO = !C.SUPABASE_URL || /[?&]demo=1/.test(location.search);
+
+  function uid() { return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) { var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }); }
+  function norm(m) { var d = String(m || '').replace(/\D/g, ''); return d.length > 10 ? d.slice(-10) : d; }
+  function clone(x) { return JSON.parse(JSON.stringify(x)); }
+
+  /* ------------------------------ LIVE ------------------------------ */
+  function Live() {
+    var sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+    function err(r) { if (r.error) throw new Error(r.error.message || String(r.error)); return r.data; }
+    function build(table, q) {
+      q = q || {};
+      var cols = '*';
+      if (q.join) cols += Object.keys(q.join).map(function (a) { return ', ' + a + ':' + q.join[a][0] + '!' + q.join[a][1] + '(*)'; }).join('');
+      var x = sb.from(table).select(cols, q.count ? { count: 'exact' } : undefined);
+      Object.keys(q.eq || {}).forEach(function (k) { x = x.eq(k, q.eq[k]); });
+      Object.keys(q.neq || {}).forEach(function (k) { x = x.neq(k, q.neq[k]); });
+      Object.keys(q.in || {}).forEach(function (k) { x = x.in(k, q.in[k]); });
+      Object.keys(q.gte || {}).forEach(function (k) { x = x.gte(k, q.gte[k]); });
+      Object.keys(q.lte || {}).forEach(function (k) { x = x.lte(k, q.lte[k]); });
+      Object.keys(q.gt || {}).forEach(function (k) { x = x.gt(k, q.gt[k]); });
+      Object.keys(q.lt || {}).forEach(function (k) { x = x.lt(k, q.lt[k]); });
+      (q.isNull || []).forEach(function (k) { x = x.is(k, null); });
+      if (q.search && q.search.q) {
+        var s = String(q.search.q).replace(/[,()%]/g, ' ').trim();
+        if (s) x = x.or(q.search.cols.map(function (c) { return c + '.ilike.%' + s + '%'; }).join(','));
+      }
+      if (q.order) x = x.order(q.order[0], { ascending: q.order[1] !== false });
+      x = x.limit(q.limit || 1000);
+      return x;
+    }
+    return {
+      demo: false,
+      session: function () { return sb.auth.getSession().then(function (r) { return r.data.session; }); },
+      onAuth: function (fn) { sb.auth.onAuthStateChange(function (ev, s) { fn(ev, s); }); },
+      signIn: function (email, pw) { return sb.auth.signInWithPassword({ email: email, password: pw }).then(err); },
+      signUp: function (email, pw, name) { return sb.auth.signUp({ email: email, password: pw, options: { data: { full_name: name } } }).then(err); },
+      resetPw: function (email) { return sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname }).then(err); },
+      signOut: function () { return sb.auth.signOut(); },
+      updatePw: function (pw) { return sb.auth.updateUser({ password: pw }).then(err); },
+      me: function () {
+        return sb.auth.getUser().then(function (r) {
+          var u = r.data && r.data.user; if (!u) return null;
+          return sb.from('profiles').select('*').eq('user_id', u.id).maybeSingle().then(err).then(function (p) {
+            if (!p || !p.clinic_id) return { user: u, profile: p, clinic: null };
+            return sb.from('clinics').select('*').eq('id', p.clinic_id).maybeSingle().then(err).then(function (c) { return { user: u, profile: p, clinic: c }; });
+          });
+        });
+      },
+      sel: function (t, q) { return build(t, q).then(err); },
+      count: function (t, q) { q = Object.assign({}, q, { count: true, limit: 1 }); return build(t, q).then(function (r) { if (r.error) throw new Error(r.error.message); return r.count || 0; }); },
+      ins: function (t, row) { return sb.from(t).insert(row).select().then(err).then(function (d) { return Array.isArray(row) ? d : d[0]; }); },
+      upd: function (t, id, patch, key) { return sb.from(t).update(patch).eq(key || 'id', id).select().then(err).then(function (d) { return d[0]; }); },
+      del: function (t, id) { return sb.from(t).delete().eq('id', id).then(err); },
+      rpc: function (fn, args) { return sb.rpc(fn, args || {}).then(err); }
+    };
+  }
+
+  /* ------------------------------ DEMO ------------------------------ */
+  function Demo() {
+    var S = { clinics: [], branches: [], doctors: [], profiles: [], invites: [], patients: [], appointments: [], followups: [],
+      tracked_numbers: [], leads: [], lead_events: [], templates: [], message_queue: [] };
+    var user = null;
+    function now() { return new Date().toISOString(); }
+    function day(n, hh, mm) { var d = new Date(); d.setDate(d.getDate() + n); d.setHours(hh || 0, mm || 0, 0, 0); return d.toISOString(); }
+    function ymd(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+    function add(t, r) { r.id = r.id || uid(); r.created_at = r.created_at || now(); S[t].push(r); return r; }
+
+    function seed() {
+      var c = add('clinics', { name: 'Dr. A K Patidar Clinic', phone: '9826012345', city: 'Indore', plan: 'pro', active: true, licence_until: null,
+        settings: { remind_day_before: true, remind_2hr: true, send_hour: 10, appt_confirm: true, lead_welcome: true, followup_reminder: true },
+        webhook_key: 'demo-webhook-key', bridge_key: 'demo-bridge-key' });
+      var b1 = add('branches', { clinic_id: c.id, name: 'Indore - Mahalaxmi Nagar', address: '486, MR-1 Road', map_link: 'https://maps.app.goo.gl/CcUDKX5RbrCPKrRg6', timings: '10 AM - 8 PM', active: true, sort: 1 });
+      var b2 = add('branches', { clinic_id: c.id, name: 'Sapna Sangeeta - Indore', address: 'Sapna Sangeeta Road', map_link: 'https://maps.app.goo.gl/ze3TsUPptKTkRSNR9', timings: '11 AM - 7 PM', active: true, sort: 2 });
+      var b3 = add('branches', { clinic_id: c.id, name: 'Ujjain - Ashok Nagar', address: 'Ashok Nagar', map_link: 'https://maps.app.goo.gl/attVcNjWgVgX88aR6', timings: '10 AM - 2 PM', active: true, sort: 3 });
+      var d1 = add('doctors', { clinic_id: c.id, name: 'Dr. A K Patidar', speciality: 'Homeopathy', branch_id: null, default_followup_days: 15, slot_minutes: 15, active: true });
+      var d2 = add('doctors', { clinic_id: c.id, name: 'Dr. Neha Joshi', speciality: 'Physiotherapy', branch_id: b2.id, default_followup_days: 7, slot_minutes: 15, active: true });
+      user = { id: 'demo-user', email: 'owner@demo.in' };
+      add('profiles', { user_id: user.id, clinic_id: c.id, email: user.email, full_name: 'Anurag (Owner)', role: 'superadmin', branch_id: null });
+      add('profiles', { user_id: uid(), clinic_id: c.id, email: 'reception@demo.in', full_name: 'Pooja', role: 'reception', branch_id: b1.id });
+      [['lead_welcome', 'Nayi lead: welcome', 'WA Lead Welcome'], ['appt_confirm', 'Appointment confirm', 'WA Appointment Confirm'], ['appt_1day', 'Appointment: 1 din pehle', 'WA Appointment 1 Day'],
+       ['appt_2hr', 'Appointment: 2 ghante pehle', 'WA Appointment 2 Hr'], ['followup_1day', 'Follow-up: 1 din pehle', 'WA Follow-up'], ['appt_missed', 'Missed appointment', 'WA Missed']]
+        .forEach(function (t) { add('templates', { clinic_id: c.id, key: t[0], name: t[1], body: 'Namaste {name}, ' + t[1].toLowerCase() + ' - {date} {time}, {branch}', sheet_tab: t[2], active: true }); });
+      var tn1 = add('tracked_numbers', { clinic_id: c.id, number: '9000000001', label: 'Facebook Ad - Indore', source: 'facebook', branch_id: b1.id, template_key: 'lead_welcome', active: true });
+      var tn2 = add('tracked_numbers', { clinic_id: c.id, number: '9000000002', label: 'Instagram Ad - Ujjain', source: 'instagram', branch_id: b3.id, template_key: 'lead_welcome', active: true });
+      var names = ['Ramesh Sharma', 'Sunita Verma', 'Mohit Gupta', 'Kavita Jain', 'Amit Joshi', 'Pooja Rathore', 'Rakesh Patel', 'Meena Soni', 'Deepak Khare', 'Namita Agrawal', 'Arya Singh', 'Ritesh Dhole'];
+      var bs = [b1, b2, b3], ps = [];
+      names.forEach(function (n, i) {
+        ps.push(add('patients', { clinic_id: c.id, code: 'PT-' + ('000' + (i + 1)).slice(-4), name: n, mobile: '98' + String(26000000 + i * 1371).slice(0, 8), gender: i % 2 ? 'Female' : 'Male', age: 28 + i * 3, city: i % 3 === 2 ? 'Ujjain' : 'Indore', branch_id: bs[i % 3].id, source: ['facebook', 'walkin', 'instagram', 'google', 'referral'][i % 5], created_at: day(-i * 2, 10) }));
+      });
+      var times = [[0, 10, 30], [0, 11, 0], [0, 12, 15], [0, 17, 30], [0, 18, 0], [1, 11, 0], [1, 16, 45], [2, 10, 15], [-1, 11, 30], [-1, 17, 0]];
+      times.forEach(function (t, i) {
+        var st = t[0] < 0 ? (i % 2 ? 'done' : 'no_show') : (t[0] === 0 && t[1] < 12 ? 'done' : 'booked');
+        add('appointments', { clinic_id: c.id, branch_id: bs[i % 3].id, doctor_id: i % 4 === 3 ? d2.id : d1.id, patient_id: ps[i].id, starts_at: day(t[0], t[1], t[2]), duration_min: 15, status: st, reason: ['Back pain', 'Cervical', 'Sciatica', 'Knee pain', 'Follow-up'][i % 5] });
+      });
+      add('followups', { clinic_id: c.id, patient_id: ps[6].id, branch_id: b1.id, doctor_id: d1.id, due_date: ymd(1), every_days: 7, status: 'pending', note: 'Sugar check' });
+      add('followups', { clinic_id: c.id, patient_id: ps[7].id, branch_id: b3.id, doctor_id: d1.id, due_date: ymd(0), every_days: 15, status: 'pending', note: '' });
+      add('followups', { clinic_id: c.id, patient_id: ps[2].id, branch_id: b2.id, doctor_id: d2.id, due_date: ymd(-2), every_days: null, status: 'pending', note: 'Physio review' });
+      add('followups', { clinic_id: c.id, patient_id: ps[4].id, branch_id: b1.id, doctor_id: d1.id, due_date: ymd(9), every_days: 30, status: 'pending', note: '' });
+      var leadSeed = [['Sita Yadav', 'facebook', 'new', 0, tn1], ['Rahul Mehta', 'instagram', 'contacted', 0, tn2], [null, 'call', 'new', 0, tn1], ['Anjali Dubey', 'google', 'interested', -1, null],
+        ['Vikas Rao', 'facebook', 'booked', -2, tn1], ['Neelam Tiwari', 'instagram', 'visited', -3, tn2], ['Gopal Das', 'facebook', 'lost', -5, null], ['Ruchi Saxena', 'whatsapp', 'contacted', -1, null],
+        ['Manish Kumar', 'facebook', 'interested', -2, tn1], ['Shweta Pal', 'google', 'new', -1, null], [null, 'instagram', 'new', 0, tn2], ['Harish Jain', 'walkin', 'booked', -4, null]];
+      leadSeed.forEach(function (l, i) {
+        var tn = l[4], ld = add('leads', { clinic_id: c.id, branch_id: tn ? tn.branch_id : bs[i % 3].id, name: l[0], mobile: '97' + String(53000000 + i * 4111).slice(0, 8), source: l[1],
+          campaign: tn ? tn.label : (l[1] === 'google' ? 'Google Search - Back pain' : l[1] === 'facebook' ? 'Health Camp Dec' : ''), tracked_number_id: tn ? tn.id : null, stage: l[2],
+          contacts: 1 + (i % 3), last_activity_at: day(l[3], 9 + i), created_at: day(l[3], 9 + i, i * 3) });
+        add('lead_events', { clinic_id: c.id, lead_id: ld.id, kind: tn ? (i % 2 ? 'missed_call' : 'call') : 'form', detail: tn ? 'Call on ' + tn.label : 'Form: ' + (ld.campaign || l[1]), created_at: ld.created_at });
+        add('message_queue', { clinic_id: c.id, template_key: 'lead_welcome', to_mobile: ld.mobile, to_name: ld.name, vars: {}, status: l[2] === 'new' && i % 3 === 0 ? 'queued' : 'sent', send_after: ld.created_at, sent_at: ld.created_at, ref_type: 'lead', ref_id: ld.id, created_at: ld.created_at });
+      });
+      S.appointments.slice(0, 6).forEach(function (a) {
+        var p = S.patients.filter(function (x) { return x.id === a.patient_id; })[0];
+        add('message_queue', { clinic_id: c.id, template_key: 'appt_confirm', to_mobile: p.mobile, to_name: p.name, vars: {}, status: 'sent', send_after: a.created_at, sent_at: a.created_at, ref_type: 'appointment', ref_id: a.id });
+      });
+      add('message_queue', { clinic_id: c.id, template_key: 'appt_1day', to_mobile: ps[5].mobile, to_name: ps[5].name, vars: {}, status: 'failed', error: 'Number not on WhatsApp', send_after: day(0, 10), ref_type: 'appointment', ref_id: S.appointments[5].id });
+    }
+    seed();
+
+    function val(row, k) { return row[k]; }
+    function match(r, q) {
+      var ok = true;
+      Object.keys(q.eq || {}).forEach(function (k) { if (val(r, k) !== q.eq[k]) ok = false; });
+      Object.keys(q.neq || {}).forEach(function (k) { if (val(r, k) === q.neq[k]) ok = false; });
+      Object.keys(q.in || {}).forEach(function (k) { if (q.in[k].indexOf(val(r, k)) < 0) ok = false; });
+      Object.keys(q.gte || {}).forEach(function (k) { if (!(val(r, k) >= q.gte[k])) ok = false; });
+      Object.keys(q.lte || {}).forEach(function (k) { if (!(val(r, k) <= q.lte[k])) ok = false; });
+      Object.keys(q.gt || {}).forEach(function (k) { if (!(val(r, k) > q.gt[k])) ok = false; });
+      Object.keys(q.lt || {}).forEach(function (k) { if (!(val(r, k) < q.lt[k])) ok = false; });
+      (q.isNull || []).forEach(function (k) { if (val(r, k) != null) ok = false; });
+      if (ok && q.search && q.search.q) {
+        var s = q.search.q.toLowerCase();
+        ok = q.search.cols.some(function (c) { return String(r[c] || '').toLowerCase().indexOf(s) > -1; });
+      }
+      return ok;
+    }
+    function find(t, id) { return S[t].filter(function (x) { return x.id === id; })[0] || null; }
+    function sel(t, q) {
+      q = q || {};
+      var rows = S[t].filter(function (r) { return match(r, q); });
+      if (q.order) { var k = q.order[0], asc = q.order[1] !== false; rows.sort(function (a, b) { var x = a[k] == null ? '' : a[k], y = b[k] == null ? '' : b[k]; return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1); }); }
+      rows = rows.slice(0, q.limit || 1000).map(clone);
+      if (q.join) rows.forEach(function (r) { Object.keys(q.join).forEach(function (a) { var j = q.join[a]; r[a] = r[j[1]] ? clone(find(j[0], r[j[1]])) : null; }); });
+      return rows;
+    }
+    function queue(k, mob, name, ref, rid) { add('message_queue', { clinic_id: S.clinics[0].id, template_key: k, to_mobile: norm(mob), to_name: name, vars: {}, status: 'queued', send_after: now(), ref_type: ref, ref_id: rid }); }
+    function ins(t, row) {
+      var many = Array.isArray(row), out = (many ? row : [row]).map(function (r) {
+        r = clone(r);
+        if (r.mobile) r.mobile = norm(r.mobile);
+        if (t === 'patients' && !r.code) r.code = 'PT-' + ('000' + (S.patients.length + 1)).slice(-4);
+        if (t === 'appointments') r.status = r.status || 'booked';
+        if (t === 'leads') { r.stage = r.stage || 'new'; r.contacts = r.contacts || 1; r.last_activity_at = now(); }
+        if (t === 'followups') r.status = r.status || 'pending';
+        var x = add(t, r);
+        if (t === 'appointments') { var p = find('patients', x.patient_id); if (p) queue('appt_confirm', p.mobile, p.name, 'appointment', x.id); }
+        if (t === 'leads') queue('lead_welcome', x.mobile, x.name, 'lead', x.id);
+        return clone(x);
+      });
+      return many ? out : out[0];
+    }
+    function upd(t, id, patch, key) {
+      var r = S[t].filter(function (x) { return x[key || 'id'] === id; })[0]; if (!r) throw new Error('Not found');
+      var old = clone(r); Object.assign(r, clone(patch)); if (r.mobile) r.mobile = norm(r.mobile);
+      if (t === 'appointments' && patch.status === 'no_show' && old.status !== 'no_show') { var p = find('patients', r.patient_id); queue('appt_missed', p.mobile, p.name, 'appointment', r.id); }
+      if (t === 'appointments' && patch.status === 'done') S.leads.forEach(function (l) { if (l.patient_id === r.patient_id) l.stage = 'visited'; });
+      return clone(r);
+    }
+    function upsertLead(mob, name, source, campaign, branch, tn, kind, detail) {
+      mob = norm(mob); if (mob.length !== 10) return 'SKIP: number sahi nahi';
+      var l = S.leads.filter(function (x) { return x.mobile === mob; })[0], isNew = !l;
+      if (!l) l = ins('leads', { clinic_id: S.clinics[0].id, name: name || null, mobile: mob, source: source || 'other', campaign: campaign || null, branch_id: branch || null, tracked_number_id: tn || null });
+      else { var o = S.leads.filter(function (x) { return x.id === l.id; })[0]; o.contacts++; o.last_activity_at = now(); }
+      add('lead_events', { clinic_id: S.clinics[0].id, lead_id: l.id, kind: kind, detail: detail });
+      return (isNew ? 'OK: nayi lead ' : 'OK: purani lead ') + mob;
+    }
+    var RPC = {
+      complete_followup: function (a) {
+        var f = find('followups', a.p_id); f.status = a.p_status || 'done'; f.done_at = now();
+        if ((f.status === 'done' || f.status === 'skipped') && f.every_days) {
+          var base = f.due_date > ymd(0) ? f.due_date : ymd(0), d = new Date(base + 'T00:00:00'); d.setDate(d.getDate() + f.every_days);
+          var nd = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+          return add('followups', { clinic_id: f.clinic_id, patient_id: f.patient_id, branch_id: f.branch_id, doctor_id: f.doctor_id, due_date: nd, due_time: f.due_time, every_days: f.every_days, note: f.note, status: 'pending' }).id;
+        }
+        return null;
+      },
+      track_call: function (a) {
+        var tn = S.tracked_numbers.filter(function (x) { return x.number === norm(a.p_called) && x.active; })[0];
+        return upsertLead(a.p_caller, null, tn ? tn.source : 'call', tn ? tn.label : null, tn ? tn.branch_id : null, tn ? tn.id : null, /miss/i.test(a.p_kind || '') ? 'missed_call' : 'call', 'Call on ' + (tn ? tn.label : a.p_called));
+      },
+      capture_lead: function (a) { return upsertLead(a.p_mobile, a.p_name, (a.p_source || 'other').toLowerCase(), a.p_campaign, null, null, 'form', 'Form: ' + (a.p_campaign || a.p_source)); },
+      invite_staff: function (a) { add('invites', { clinic_id: S.clinics[0].id, email: a.p_email, full_name: a.p_name, role: a.p_role, branch_id: a.p_branch }); return null; },
+      create_my_clinic: function () { return S.clinics[0].id; }
+    };
+    function P(fn) { return new Promise(function (res, rej) { setTimeout(function () { try { res(fn()); } catch (e) { rej(e); } }, 90); }); }
+    return {
+      demo: true,
+      session: function () { return P(function () { return user ? { user: user } : null; }); },
+      onAuth: function () {},
+      signIn: function () { return P(function () { user = { id: 'demo-user', email: 'owner@demo.in' }; return {}; }); },
+      signUp: function () { return P(function () { return {}; }); },
+      resetPw: function () { return P(function () { return {}; }); },
+      signOut: function () { return P(function () { user = null; }); },
+      updatePw: function () { return P(function () { return {}; }); },
+      me: function () { return P(function () { if (!user) return null; var p = S.profiles[0]; return { user: user, profile: clone(p), clinic: clone(S.clinics[0]) }; }); },
+      sel: function (t, q) { return P(function () { return sel(t, q); }); },
+      count: function (t, q) { return P(function () { return sel(t, Object.assign({}, q, { limit: 100000 })).length; }); },
+      ins: function (t, r) { return P(function () { return ins(t, r); }); },
+      upd: function (t, id, p, key) { return P(function () { return upd(t, id, p, key); }); },
+      del: function (t, id) { return P(function () { S[t] = S[t].filter(function (x) { return x.id !== id; }); }); },
+      rpc: function (fn, a) { return P(function () { if (!RPC[fn]) throw new Error('Demo mein ' + fn + ' nahi hai'); return RPC[fn](a || {}); }); }
+    };
+  }
+
+  window.DB = DEMO ? Demo() : Live();
+  window.DB.norm = norm;
+})();

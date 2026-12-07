@@ -1,0 +1,1009 @@
+/* =====================================================================
+   Zeta Clinic CRM - app (no build step: plain JS, works on any static host)
+   ===================================================================== */
+(function () {
+  'use strict';
+  var DB = window.DB, CFG = window.ZETA_CONFIG || {};
+
+  /* ---------------------------- helpers ---------------------------- */
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function pad(n) { return ('0' + n).slice(-2); }
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  function ymd(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function today() { return ymd(); }
+  function parseYmd(s) { var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function addDays(s, n) { var d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); }
+  function fmtDate(s) { if (!s) return ''; var d = typeof s === 'string' && s.length === 10 ? parseYmd(s) : new Date(s); return pad(d.getDate()) + '-' + MON[d.getMonth()] + '-' + d.getFullYear(); }
+  function niceDay(s) { var t = today(); if (s === t) return 'Aaj'; if (s === addDays(t, 1)) return 'Kal'; if (s === addDays(t, -1)) return 'Kal (beeta)'; var d = parseYmd(s); return DOW[d.getDay()] + ', ' + pad(d.getDate()) + ' ' + MON[d.getMonth()]; }
+  function fmtTime(iso) { var d = new Date(iso), h = d.getHours(), ap = h >= 12 ? 'PM' : 'AM'; return pad(h % 12 || 12) + ':' + pad(d.getMinutes()) + ' ' + ap; }
+  function hm12(hm) { if (!hm) return ''; var p = hm.split(':'), h = +p[0]; return pad(h % 12 || 12) + ':' + p[1] + ' ' + (h >= 12 ? 'PM' : 'AM'); }
+  function dayStart(s) { return parseYmd(s).toISOString(); }
+  function ago(iso) {
+    var m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (m < 1) return 'abhi'; if (m < 60) return m + ' min pehle'; var h = Math.round(m / 60); if (h < 24) return h + ' ghante pehle';
+    var dd = Math.round(h / 24); return dd === 1 ? 'kal' : dd + ' din pehle';
+  }
+  function cleanMob(v) { var d = String(v || '').replace(/\D/g, ''); if (d.length === 12 && d.indexOf('91') === 0) d = d.slice(2); if (d.length === 11 && d[0] === '0') d = d.slice(1); if (d.length > 10) d = d.slice(-10); return d; }
+  function initials(n) { n = String(n || '?').trim(); var p = n.split(/\s+/); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase(); }
+  function toast(msg, bad) { var t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(function () { t.className = 'toast'; }, 2800); }
+  function errMsg(e) { return (e && (e.message || e.error_description)) || String(e); }
+  function debounce(fn, ms) { var t; return function () { var a = arguments; clearTimeout(t); t = setTimeout(function () { fn.apply(null, a); }, ms); }; }
+  function by(list, id) { return (list || []).filter(function (x) { return x.id === id; })[0] || null; }
+  function waLink(m) { return 'https://wa.me/91' + cleanMob(m); }
+  function copy(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast('Copy ho gaya ✓'); }, function () { prompt('Copy karein:', t); }); }
+
+  var I = {
+    home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
+    leads: '<path d="M4 4h16l-6 8v6l-4 2v-8z"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c1.8.7 3 2.5 3.5 5.4"/>',
+    cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+    repeat: '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
+    msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.7-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0-1.1-2.7H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.1-2.7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 2.7-1.1V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1.3z"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
+    wa: '<path d="M3 21l1.6-4.8A9 9 0 1 1 8 19.5z"/><path d="M9 9.5c.3 1.9 2.6 4.3 4.6 4.8l1.2-1.2 2 1-.4 1.6c-3.6.5-8-3.9-7.6-7.5l1.6-.4 1 2z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+    x: '<path d="M18 6L6 18M6 6l12 12"/>',
+    left: '<path d="M15 18l-6-6 6-6"/>', right: '<path d="M9 18l6-6-6-6"/>',
+    check: '<path d="M5 12l5 5 9-10"/>', more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+    download: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>', copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+    out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>'
+  };
+  function ic(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (I[n] || '') + '</svg>'; }
+
+  var SOURCES = [['facebook', 'Facebook'], ['instagram', 'Instagram'], ['google', 'Google'], ['call', 'Call'], ['whatsapp', 'WhatsApp'], ['walkin', 'Walk-in'], ['referral', 'Referral'], ['other', 'Other']];
+  var STAGES = [['new', 'New', ''], ['contacted', 'WhatsApp gaya', 'blue'], ['interested', 'Interested', 'violet'], ['booked', 'Appointment', 'amber'], ['visited', 'Aaya (Visited)', 'green'], ['lost', 'Not interested', 'grey']];
+  var APPT_ST = { booked: ['Booked', 'blue'], arrived: ['Aa gaye', 'violet'], done: ['Done', 'green'], no_show: ['No-show', 'red'], cancelled: ['Cancelled', ''] };
+  var ROLES = [['owner', 'Owner'], ['admin', 'Admin'], ['doctor', 'Doctor'], ['reception', 'Reception'], ['telecaller', 'Telecaller']];
+  var FU_OPTS = [['7', '7 din'], ['15', '15 din'], ['30', '1 mahina'], ['custom', 'Custom date']];
+  function srcName(s) { var x = SOURCES.filter(function (a) { return a[0] === s; })[0]; return x ? x[1] : (s || 'Other'); }
+  function srcBadge(s) { return '<span class="src ' + esc(SOURCES.some(function (a) { return a[0] === s; }) ? s : 'other') + '">' + esc(srcName(s)) + '</span>'; }
+  function stage(s) { return STAGES.filter(function (a) { return a[0] === s; })[0] || STAGES[0]; }
+  function pill(t, c) { return '<span class="pill ' + (c || '') + '">' + esc(t) + '</span>'; }
+  function apptPill(s) { var x = APPT_ST[s] || [s, '']; return pill(x[0], x[1]); }
+  function contact(m) { m = cleanMob(m); if (m.length !== 10) return ''; return '<a class="iconbtn" href="tel:+91' + m + '" onclick="event.stopPropagation()" title="Call">' + ic('phone') + '</a><a class="iconbtn wa" href="' + waLink(m) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="WhatsApp">' + ic('wa') + '</a>'; }
+  function slots() { var o = []; for (var m = 8 * 60; m < 22 * 60; m += 15) o.push(pad(Math.floor(m / 60)) + ':' + pad(m % 60)); return o; }
+
+  /* ---------------------------- state ---------------------------- */
+  var S = { me: null, clinic: null, profile: null, branches: [], doctors: [], templates: [], tracked: [], branch: 'all', route: 'dashboard', sub: {} };
+  try { S.branch = localStorage.getItem('zeta_branch') || 'all'; } catch (e) {}
+  function role() { return S.profile ? S.profile.role : ''; }
+  function isSuper() { return role() === 'superadmin'; }
+  function canSettings() { return ['owner', 'admin', 'superadmin'].indexOf(role()) > -1; }
+  function bName(id) { var b = by(S.branches, id); return b ? b.name : ''; }
+  function dName(id) { var d = by(S.doctors, id); return d ? d.name : ''; }
+  function bq(q) { q = q || {}; if (S.branch !== 'all') { q.eq = q.eq || {}; q.eq.branch_id = S.branch; } return q; }
+
+  /* ---------------------------- shell ---------------------------- */
+  var NAV = [
+    ['dashboard', 'Dashboard', 'home'], ['leads', 'Leads CRM', 'leads'], ['patients', 'Patients', 'users'], ['appointments', 'Appointments', 'cal'],
+    ['followups', 'Follow-ups', 'repeat'], ['messages', 'WhatsApp', 'msg'], ['settings', 'Settings', 'gear'], ['admin', 'Zeta Admin', 'shield']
+  ];
+  var TITLES = { dashboard: 'Dashboard', leads: 'Leads CRM', patients: 'Patients', appointments: 'Appointments', followups: 'Follow-ups', messages: 'WhatsApp Messages', settings: 'Settings', admin: 'Zeta Admin' };
+  function navAllowed(r) {
+    if (r === 'admin') return isSuper();
+    if (r === 'settings') return canSettings();
+    if (role() === 'telecaller') return ['dashboard', 'leads', 'followups', 'messages'].indexOf(r) > -1;
+    return true;
+  }
+
+  function shell() {
+    var nav = NAV.filter(function (n) { return navAllowed(n[0]); });
+    document.body.innerHTML =
+      (DB.demo ? '<div class="demo">Demo mode: sample data. Supabase connect hone par asli data dikhega.</div>' : '') +
+      '<div class="app"><aside class="side"><div class="logo"><div class="mk">Z</div><div><b>' + esc(S.clinic.name) + '</b><small>' + esc(CFG.APP_NAME || 'Zeta Clinic CRM') + '</small></div></div><nav>' +
+      nav.map(function (n) { return '<a href="#/' + n[0] + '" data-r="' + n[0] + '">' + ic(n[2]) + esc(n[1]) + '</a>'; }).join('') +
+      '</nav><div class="me"><b>' + esc(S.profile.full_name || S.me.user.email) + '</b><span class="muted">' + esc(roleName(role())) + '</span><br><button id="logout">Logout</button></div></aside>' +
+      '<div class="main"><header class="top"><div style="flex:1;min-width:0"><h1 id="title"></h1><div class="sub" id="subtitle"></div></div>' +
+      '<select class="inp" id="branchSel" style="width:auto;max-width:210px">' + branchOpts(S.branch, true) + '</select>' +
+      '<button class="btn pri addbtn" id="topAdd">' + ic('plus') + '<span>Naya</span></button></header>' +
+      '<main class="content" id="view"></main></div></div>' +
+      '<nav class="bnav">' + [['dashboard', 'Home', 'home'], ['leads', 'Leads', 'leads'], ['patients', 'Patients', 'users'], ['appointments', 'Appts', 'cal'], ['more', 'More', 'more']]
+        .filter(function (n) { return n[0] === 'more' || navAllowed(n[0]); })
+        .map(function (n) { return '<a href="' + (n[0] === 'more' ? 'javascript:void 0' : '#/' + n[0]) + '" data-r="' + n[0] + '">' + ic(n[2]) + '<span>' + n[1] + '</span></a>'; }).join('') + '</nav>' +
+      '<button class="fab" id="fab" aria-label="Naya">' + ic('plus') + '</button>' +
+      '<div class="ov" id="ov"></div><div class="drawer" id="drawer"><div class="dh"><h2 id="dTitle"></h2><button class="iconbtn" id="dClose">' + ic('x') + '</button></div><div class="db" id="dBody"></div><div class="df" id="dFoot"></div></div>' +
+      '<div class="toast" id="toast"></div>';
+    $('#logout').onclick = function () { DB.signOut().then(function () { location.hash = ''; location.reload(); }); };
+    $('#branchSel').onchange = function (e) { S.branch = e.target.value; try { localStorage.setItem('zeta_branch', S.branch); } catch (x) {} render(); };
+    $('#topAdd').onclick = $('#fab').onclick = quickAdd;
+    $('#dClose').onclick = closeDrawer; $('#ov').onclick = closeDrawer;
+    $('.bnav [data-r="more"]').onclick = moreMenu;
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDrawer(); });
+  }
+  function roleName(r) { return r === 'superadmin' ? 'Zeta Super Admin' : ((ROLES.filter(function (x) { return x[0] === r; })[0] || [r, r])[1]); }
+  function branchOpts(sel, all) { return (all ? '<option value="all">Saari branches</option>' : '<option value="">— Branch chunein —</option>') + S.branches.filter(function (b) { return b.active; }).map(function (b) { return '<option value="' + b.id + '"' + (b.id === sel ? ' selected' : '') + '>' + esc(b.name) + '</option>'; }).join(''); }
+  function moreMenu() {
+    var items = NAV.filter(function (n) { return navAllowed(n[0]) && ['followups', 'messages', 'settings', 'admin'].indexOf(n[0]) > -1; });
+    openDrawer('Aur options', '<div class="rows card">' + items.map(function (n) { return '<a class="row" href="#/' + n[0] + '" style="text-decoration:none;color:inherit"><div class="av">' + ic(n[2]) + '</div><div class="mid nm">' + esc(n[1]) + '</div></a>'; }).join('') +
+      '<a class="row" href="javascript:void 0" id="mLogout" style="text-decoration:none;color:inherit"><div class="av">' + ic('out') + '</div><div class="mid nm">Logout</div></a></div>', '');
+    $$('#dBody a[href^="#"]').forEach(function (a) { a.onclick = closeDrawer; });
+    $('#mLogout').onclick = function () { DB.signOut().then(function () { location.hash = ''; location.reload(); }); };
+  }
+  function quickAdd() {
+    var r = S.route;
+    if (r === 'leads') return leadForm();
+    if (r === 'patients') return patientForm();
+    if (r === 'appointments') return apptForm({ date: S.sub.day });
+    if (r === 'followups') return followupForm();
+    openDrawer('Naya add karein', '<div class="rows card">' +
+      [['lead', 'Nayi lead', 'leads'], ['patient', 'Naya patient', 'users'], ['appt', 'Appointment book karein', 'cal'], ['fu', 'Follow-up / checkup reminder', 'repeat']]
+        .map(function (x) { return '<div class="row" data-q="' + x[0] + '"><div class="av">' + ic(x[2]) + '</div><div class="mid nm">' + x[1] + '</div></div>'; }).join('') + '</div>', '');
+    $$('#dBody [data-q]').forEach(function (el) { el.onclick = function () { var q = el.dataset.q; ({ lead: leadForm, patient: patientForm, appt: apptForm, fu: followupForm })[q](); }; });
+  }
+
+  /* ---------------------------- drawer + forms ---------------------------- */
+  function openDrawer(title, body, foot) {
+    $('#dTitle').textContent = title; $('#dBody').innerHTML = body; $('#dFoot').innerHTML = foot || '';
+    $('#dFoot').style.display = foot ? '' : 'none';
+    $('#ov').classList.add('open'); $('#drawer').classList.add('open'); $('#dBody').scrollTop = 0;
+  }
+  function closeDrawer() { $('#ov').classList.remove('open'); $('#drawer').classList.remove('open'); }
+
+  /* field: {k, l, t: text|tel|date|time|select|textarea|chips|switch|number, req, opts:[[v,l]], hint, ph, show(f)} */
+  function fieldHtml(f, v) {
+    v = v == null ? '' : v;
+    var id = 'f_' + f.k, ctl;
+    if (f.t === 'textarea') ctl = '<textarea class="inp" id="' + id + '" placeholder="' + esc(f.ph || '') + '">' + esc(v) + '</textarea>';
+    else if (f.t === 'select' || f.t === 'time') {
+      var opts = f.t === 'time' ? slots().map(function (s) { return [s, hm12(s)]; }) : f.opts;
+      ctl = '<select class="inp" id="' + id + '"><option value="">' + esc(f.ph || '— Chunein —') + '</option>' + opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(v) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>';
+    } else if (f.t === 'chips') ctl = '<div class="chips" id="' + id + '" data-v="' + esc(v) + '">' + f.opts.map(function (o) { return '<button type="button" class="chip' + (String(o[0]) === String(v) ? ' on' : '') + '" data-v="' + esc(o[0]) + '">' + esc(o[1]) + '</button>'; }).join('') + '</div>';
+    else if (f.t === 'switch') ctl = '<label class="sw"><input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + '><span></span></label>';
+    else ctl = '<input class="inp" id="' + id + '" type="' + (f.t === 'tel' ? 'tel' : f.t || 'text') + '"' + (f.t === 'tel' ? ' inputmode="numeric" placeholder="10 digit (paste bhi chalega)"' : '') + (f.ph && f.t !== 'tel' ? ' placeholder="' + esc(f.ph) + '"' : '') + ' value="' + esc(v) + '" autocomplete="off">';
+    return '<div class="fld' + (f.show && !f.show(f._vals || {}) ? ' hide' : '') + '" id="w_' + f.k + '"><label for="' + id + '">' + esc(f.l) + (f.req ? ' <span class="req">*</span>' : '') + '</label>' + ctl + (f.hint ? '<div class="hint">' + f.hint + '</div>' : '') + '<div class="msg">Ye zaroori hai</div></div>';
+  }
+  function readVal(f) {
+    var el = $('#f_' + f.k); if (!el) return '';
+    if (f.t === 'chips') return el.dataset.v || '';
+    if (f.t === 'switch') return el.checked;
+    if (f.t === 'tel') return cleanMob(el.value);
+    return el.value.trim();
+  }
+  function readForm(fields) { var o = {}; fields.forEach(function (f) { o[f.k] = readVal(f); }); return o; }
+  function bindForm(fields, onChange) {
+    fields.forEach(function (f) {
+      var el = $('#f_' + f.k); if (!el) return;
+      if (f.t === 'chips') el.onclick = function (e) { var c = e.target.closest('.chip'); if (!c) return; el.dataset.v = c.dataset.v; $$('.chip', el).forEach(function (x) { x.classList.toggle('on', x === c); }); $('#w_' + f.k).classList.remove('err'); refresh(); };
+      else if (f.t === 'tel') el.addEventListener('input', function () { var c = cleanMob(el.value); if (c !== el.value) el.value = c; $('#w_' + f.k).classList.remove('err'); refresh(); });
+      else el.addEventListener(f.t === 'switch' || f.t === 'select' || f.t === 'time' || f.t === 'date' ? 'change' : 'input', function () { $('#w_' + f.k).classList.remove('err'); refresh(); });
+    });
+    function refresh() { var v = readForm(fields); fields.forEach(function (f) { if (f.show) $('#w_' + f.k).classList.toggle('hide', !f.show(v)); }); if (onChange) onChange(v); }
+    refresh();
+  }
+  function validate(fields) {
+    var v = readForm(fields), bad = null;
+    fields.forEach(function (f) {
+      var w = $('#w_' + f.k); if (!w || w.classList.contains('hide')) return;
+      var val = v[f.k], ok = !(f.req && (val === '' || val == null)), m = 'Ye zaroori hai';
+      if (ok && f.t === 'tel' && val && !/^[6-9]\d{9}$/.test(val)) { ok = false; m = 'Sahi 10 digit mobile number daalein'; }
+      w.querySelector('.msg').textContent = m; w.classList.toggle('err', !ok); if (!ok && !bad) bad = w;
+    });
+    if (bad) { bad.scrollIntoView({ behavior: 'smooth', block: 'center' }); toast('Zaroori fields bharein', true); return null; }
+    return v;
+  }
+  function formDrawer(title, fields, vals, onSave, extraFoot) {
+    fields.forEach(function (f) { f._vals = vals || {}; });
+    openDrawer(title, '<form id="frm" onsubmit="return false">' + fields.map(function (f) { return fieldHtml(f, (vals || {})[f.k] !== undefined ? vals[f.k] : (f.def !== undefined ? (typeof f.def === 'function' ? f.def() : f.def) : '')); }).join('') + '</form>',
+      (extraFoot || '') + '<button class="btn" id="fCancel">Cancel</button><button class="btn pri" id="fSave">Save</button>');
+    bindForm(fields);
+    $('#fCancel').onclick = closeDrawer;
+    $('#fSave').onclick = function () {
+      var v = validate(fields); if (!v) return;
+      var b = $('#fSave'); b.disabled = true; b.textContent = 'Saving…';
+      Promise.resolve().then(function () { return onSave(v); }).then(function (keep) { if (keep !== false) closeDrawer(); }).catch(function (e) { toast(errMsg(e), true); }).then(function () { b.disabled = false; b.textContent = 'Save'; });
+    };
+  }
+
+  /* ---------------------------- router ---------------------------- */
+  function route() {
+    closeDrawer();
+    var h = (location.hash || '').replace(/^#\/?/, '').split('/');
+    S.route = NAV.some(function (n) { return n[0] === h[0]; }) && navAllowed(h[0]) ? h[0] : 'dashboard';
+    S.routeArg = h[1] || '';
+    render();
+  }
+  function render() {
+    $$('.side nav a, .bnav a').forEach(function (a) { a.classList.toggle('on', a.dataset.r === S.route); });
+    $('#title').textContent = TITLES[S.route];
+    $('#subtitle').textContent = S.branch === 'all' ? S.clinic.name + ' • saari branches' : bName(S.branch);
+    $('#topAdd').style.display = ['messages', 'settings', 'admin'].indexOf(S.route) > -1 ? 'none' : '';
+    $('#fab').style.display = $('#topAdd').style.display;
+    $('#view').innerHTML = '<div class="loader"><div class="spin"></div></div>';
+    var fn = { dashboard: viewDashboard, leads: viewLeads, patients: viewPatients, appointments: viewAppointments, followups: viewFollowups, messages: viewMessages, settings: viewSettings, admin: viewAdmin }[S.route];
+    Promise.resolve().then(fn).catch(function (e) { $('#view').innerHTML = '<div class="card"><div class="empty">Data load nahi hua.<br>' + esc(errMsg(e)) + '</div></div>'; });
+  }
+  function reloadRefs() {
+    var cid = S.clinic.id;
+    return Promise.all([
+      DB.sel('branches', { eq: { clinic_id: cid }, order: ['sort'] }), DB.sel('doctors', { eq: { clinic_id: cid }, order: ['name'] }),
+      DB.sel('templates', { eq: { clinic_id: cid }, order: ['key'] }), DB.sel('tracked_numbers', { eq: { clinic_id: cid }, order: ['created_at'] })
+    ]).then(function (r) { S.branches = r[0]; S.doctors = r[1]; S.templates = r[2]; S.tracked = r[3]; });
+  }
+
+  /* =====================================================================
+     DASHBOARD
+     ===================================================================== */
+  function rangeFrom(r) { var t = today(); if (r === 'today') return t; if (r === '7') return addDays(t, -6); if (r === '30') return addDays(t, -29); var d = parseYmd(t); d.setDate(1); return ymd(d); }
+  function viewDashboard() {
+    var mode = S.sub.dash || (role() === 'telecaller' ? 'leads' : 'patients'), rng = S.sub.range || '7';
+    var head = '<div class="toolbar"><div class="seg" id="dMode"><button data-m="patients"' + (mode === 'patients' ? ' class="on"' : '') + '>Patients</button><button data-m="leads"' + (mode === 'leads' ? ' class="on"' : '') + '>Leads</button></div>' +
+      '<div class="chips scroll" id="dRange">' + [['today', 'Aaj'], ['7', '7 din'], ['30', '30 din'], ['month', 'Is mahine']].map(function (x) { return '<button class="chip' + (x[0] === rng ? ' on' : '') + '" data-r="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div><div id="dash"><div class="loader"><div class="spin"></div></div></div>';
+    $('#view').innerHTML = head;
+    $('#dMode').onclick = function (e) { var b = e.target.closest('button'); if (b) { S.sub.dash = b.dataset.m; viewDashboard(); } };
+    $('#dRange').onclick = function (e) { var b = e.target.closest('.chip'); if (b) { S.sub.range = b.dataset.r; viewDashboard(); } };
+    return mode === 'leads' ? dashLeads(rangeFrom(rng)) : dashPatients(rangeFrom(rng));
+  }
+
+  function kpi(label, val, sub, color) { return '<div class="card kpi"><div class="l"><span class="dot" style="background:' + (color || 'var(--brand)') + '"></span>' + esc(label) + '</div><div class="v">' + esc(val) + '</div><div class="s">' + (sub || '') + '</div></div>'; }
+  function bars(items, total, cls) {
+    var mx = Math.max.apply(null, items.map(function (x) { return x[1]; }).concat([1]));
+    return '<div class="bars ' + (cls || '') + '">' + items.map(function (x) { return '<div class="bar"><div class="t"><span>' + esc(x[0]) + '</span><b>' + x[1] + (total ? ' <span class="muted" style="font-weight:500">(' + Math.round(x[1] * 100 / Math.max(total, 1)) + '%)</span>' : '') + '</b></div><div class="track"><div class="fill" style="width:' + Math.max(2, x[1] * 100 / mx) + '%;background:' + (x[2] || 'var(--brand)') + '"></div></div></div>'; }).join('') + '</div>';
+  }
+
+  function dashPatients(from) {
+    var t = today(), cid = S.clinic.id;
+    return Promise.all([
+      DB.sel('appointments', bq({ eq: { clinic_id: cid }, gte: { starts_at: dayStart(t) }, lt: { starts_at: dayStart(addDays(t, 1)) }, order: ['starts_at'], join: { patient: ['patients', 'patient_id'] } })),
+      DB.sel('appointments', bq({ eq: { clinic_id: cid }, gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(addDays(t, 1)) } })),
+      DB.sel('followups', bq({ eq: { clinic_id: cid, status: 'pending' }, lte: { due_date: addDays(t, 1) }, order: ['due_date'], join: { patient: ['patients', 'patient_id'] } })),
+      DB.sel('patients', bq({ eq: { clinic_id: cid }, gte: { created_at: dayStart(from) } })),
+      DB.sel('message_queue', { eq: { clinic_id: cid }, gte: { created_at: dayStart(from) } })
+    ]).then(function (r) {
+      var todayA = r[0].filter(function (a) { return a.status !== 'cancelled'; }), rangeA = r[1], fu = r[2], np = r[3], msgs = r[4];
+      var done = todayA.filter(function (a) { return a.status === 'done'; }).length, ns = todayA.filter(function (a) { return a.status === 'no_show'; }).length;
+      var overdue = fu.filter(function (f) { return f.due_date < t; }), fuToday = fu.filter(function (f) { return f.due_date === t; }), fuTom = fu.filter(function (f) { return f.due_date === addDays(t, 1); });
+      var sent = msgs.filter(function (m) { return m.status === 'sent'; }).length, failed = msgs.filter(function (m) { return m.status === 'failed'; }).length;
+      var st = {}; rangeA.forEach(function (a) { st[a.status] = (st[a.status] || 0) + 1; });
+      var html = '<div class="grid g4">' +
+        kpi('Aaj ke appointments', todayA.length, done + ' done • ' + (todayA.length - done - ns) + ' baaki' + (ns ? ' • ' + ns + ' no-show' : '')) +
+        kpi('Follow-ups due', overdue.length + fuToday.length, fuToday.length + ' aaj • <span style="color:var(--red)">' + overdue.length + ' overdue</span> • ' + fuTom.length + ' kal', 'var(--amber)') +
+        kpi('Naye patients', np.length, 'Chune gaye din mein', 'var(--blue)') +
+        kpi('WhatsApp bheje', sent, failed ? '<span style="color:var(--red)">' + failed + ' fail</span>' : 'Sab theek', 'var(--wa)') + '</div><div class="sp"></div>' +
+        '<div class="grid g2"><div class="card"><div class="hd"><h3>Aaj ke appointments</h3><a class="btn sm" href="#/appointments">Sab dekho</a></div><div class="rows">' +
+        (todayA.length ? todayA.map(apptRow).join('') : '<div class="empty">Aaj koi appointment nahi</div>') + '</div></div>' +
+        '<div class="card"><div class="hd"><h3>Follow-ups (overdue, aaj, kal)</h3><a class="btn sm" href="#/followups">Sab dekho</a></div><div class="rows">' +
+        (fu.length ? fu.slice(0, 12).map(fuRow).join('') : '<div class="empty">Koi follow-up due nahi</div>') + '</div></div></div><div class="sp"></div>' +
+        '<div class="grid g2"><div class="card"><div class="hd"><h3>Appointments ka status</h3></div><div class="bd">' +
+        bars([['Done', st.done || 0, 'var(--green)'], ['Booked', st.booked || 0, 'var(--blue)'], ['Aa gaye', st.arrived || 0, 'var(--violet)'], ['No-show', st.no_show || 0, 'var(--red)'], ['Cancelled', st.cancelled || 0, '#94a3b8']], rangeA.length) + '</div></div>' +
+        '<div class="card"><div class="hd"><h3>Branch-wise</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>Branch</th><th>Appointments</th><th>Naye patients</th><th>Follow-ups due</th></tr></thead><tbody>' +
+        S.branches.filter(function (b) { return b.active && (S.branch === 'all' || S.branch === b.id); }).map(function (b) {
+          return '<tr><td><b>' + esc(b.name) + '</b></td><td>' + rangeA.filter(function (a) { return a.branch_id === b.id; }).length + '</td><td>' + np.filter(function (p) { return p.branch_id === b.id; }).length + '</td><td>' + fu.filter(function (f) { return f.branch_id === b.id; }).length + '</td></tr>';
+        }).join('') + '</tbody></table></div></div></div>';
+      $('#dash').innerHTML = html;
+      bindRows($('#dash'), { appt: todayA, fu: fu });
+    });
+  }
+
+  function dashLeads(from) {
+    var cid = S.clinic.id;
+    return DB.sel('leads', bq({ eq: { clinic_id: cid }, gte: { created_at: dayStart(from) }, order: ['created_at', false] })).then(function (L) {
+      var n = L.length, cnt = function (f) { return L.filter(f).length; };
+      var fresh = L.filter(function (l) { return l.stage === 'new'; });
+      var conv = cnt(function (l) { return l.stage === 'booked' || l.stage === 'visited'; });
+      var order = ['new', 'contacted', 'interested', 'booked', 'visited'];
+      var reached = function (s) { var i = order.indexOf(s); return cnt(function (l) { return order.indexOf(l.stage) >= i; }); };
+      var srcItems = SOURCES.map(function (s) { var c = cnt(function (l) { return l.source === s[0]; }); return [s[1], c, 'var(--' + ({ facebook: 'fb', instagram: 'ig', google: 'gg', call: 'call', whatsapp: 'wa' }[s[0]] || 'brand') + ')']; }).filter(function (x) { return x[1]; });
+      var html = '<div class="grid g4">' +
+        kpi('Total leads', n, 'Chune gaye din mein') +
+        kpi('Abhi baat nahi hui', fresh.length, 'Inko pehle call karein', 'var(--red)') +
+        kpi('Interested', cnt(function (l) { return l.stage === 'interested'; }), 'Follow-up karte raho', 'var(--violet)') +
+        kpi('Patient bane', conv, (n ? Math.round(conv * 100 / n) : 0) + '% conversion', 'var(--green)') + '</div><div class="sp"></div>' +
+        '<div class="grid g2"><div class="card"><div class="hd"><h3>Leads kahan se aayi</h3></div><div class="bd">' + (srcItems.length ? bars(srcItems, n) : '<div class="empty">Abhi koi lead nahi</div>') + '</div></div>' +
+        '<div class="card"><div class="hd"><h3>Funnel</h3></div><div class="bd">' + bars([['Lead aayi', n, '#94a3b8'], ['WhatsApp gaya', reached('contacted'), 'var(--blue)'], ['Interested', reached('interested'), 'var(--violet)'], ['Appointment', reached('booked'), 'var(--amber)'], ['Aaya (Visited)', reached('visited'), 'var(--green)']], n, 'funnel') + '</div></div></div><div class="sp"></div>' +
+        '<div class="grid g2"><div class="card"><div class="hd"><h3>Call back list (abhi tak baat nahi hui)</h3><a class="btn sm" href="#/leads">Leads CRM</a></div><div class="rows">' +
+        (fresh.length ? fresh.slice(0, 12).map(leadRow).join('') : '<div class="empty">Sab leads se baat ho chuki hai</div>') + '</div></div>' +
+        '<div class="card"><div class="hd"><h3>Ad numbers / campaigns</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>Number / campaign</th><th>Leads</th><th>Patient bane</th></tr></thead><tbody>' +
+        campaignRows(L) + '</tbody></table></div></div></div>';
+      $('#dash').innerHTML = html;
+      bindRows($('#dash'), { lead: fresh });
+    });
+  }
+  function campaignRows(L) {
+    var g = {};
+    L.forEach(function (l) { var k = l.tracked_number_id ? 'tn:' + l.tracked_number_id : (l.campaign ? 'c:' + l.campaign : 's:' + l.source); g[k] = g[k] || { n: 0, c: 0, l: l }; g[k].n++; if (l.stage === 'booked' || l.stage === 'visited') g[k].c++; });
+    var keys = Object.keys(g).sort(function (a, b) { return g[b].n - g[a].n; });
+    if (!keys.length) return '<tr><td colspan="3" class="muted">Abhi koi lead nahi</td></tr>';
+    return keys.map(function (k) {
+      var x = g[k], tn = k.indexOf('tn:') === 0 ? by(S.tracked, k.slice(3)) : null;
+      var label = tn ? '<b>' + esc(tn.label) + '</b><br><span class="muted">' + esc(tn.number) + '</span>' : (k.indexOf('c:') === 0 ? esc(k.slice(2)) : srcName(k.slice(2)));
+      return '<tr><td>' + label + '</td><td>' + x.n + '</td><td>' + x.c + ' <span class="muted">(' + Math.round(x.c * 100 / x.n) + '%)</span></td></tr>';
+    }).join('');
+  }
+
+  /* rows shared by pages */
+  function apptRow(a) {
+    var p = a.patient || {};
+    return '<div class="row" data-appt="' + a.id + '"><div class="time">' + fmtTime(a.starts_at) + '</div><div class="mid"><div class="nm">' + esc(p.name || 'Patient') + '</div><div class="meta">' +
+      esc([cleanMob(p.mobile), dName(a.doctor_id), S.branch === 'all' ? bName(a.branch_id) : '', a.reason].filter(Boolean).join(' • ')) + '</div></div><div class="right">' + apptPill(a.status) + contact(p.mobile) + '</div></div>';
+  }
+  function fuRow(f) {
+    var p = f.patient || {}, t = today(), cls = f.due_date < t ? 'red' : f.due_date === t ? 'amber' : 'blue';
+    return '<div class="row" data-fu="' + f.id + '"><div class="av">' + esc(initials(p.name)) + '</div><div class="mid"><div class="nm">' + esc(p.name || 'Patient') + '</div><div class="meta">' +
+      esc([cleanMob(p.mobile), f.every_days ? 'Har ' + everyName(f.every_days) : 'Ek baar', S.branch === 'all' ? bName(f.branch_id) : '', f.note].filter(Boolean).join(' • ')) + '</div></div><div class="right">' +
+      pill((f.due_date < t ? 'Overdue ' : '') + niceDay(f.due_date), cls) + contact(p.mobile) + '</div></div>';
+  }
+  function everyName(n) { return n === 30 ? '1 mahina' : n + ' din'; }
+  function leadRow(l) {
+    var st = stage(l.stage);
+    return '<div class="row" data-lead="' + l.id + '"><div class="av">' + esc(initials(l.name || l.mobile)) + '</div><div class="mid"><div class="nm">' + esc(l.name || cleanMob(l.mobile)) + '</div><div class="meta">' +
+      esc([l.name ? cleanMob(l.mobile) : '', l.campaign, S.branch === 'all' ? bName(l.branch_id) : '', ago(l.last_activity_at || l.created_at)].filter(Boolean).join(' • ')) + '</div></div><div class="right">' +
+      srcBadge(l.source) + pill(st[1], st[2]) + (l.contacts > 1 ? pill(l.contacts + 'x', 'amber') : '') + contact(l.mobile) + '</div></div>';
+  }
+  function bindRows(root, data) {
+    $$('[data-appt]', root).forEach(function (el) { el.onclick = function () { apptDetail(by(data.appt, el.dataset.appt)); }; });
+    $$('[data-fu]', root).forEach(function (el) { el.onclick = function () { fuDetail(by(data.fu, el.dataset.fu)); }; });
+    $$('[data-lead]', root).forEach(function (el) { el.onclick = function () { leadDetail(el.dataset.lead); }; });
+    $$('[data-pt]', root).forEach(function (el) { el.onclick = function () { patientDetail(el.dataset.pt); }; });
+  }
+
+  /* =====================================================================
+     LEADS CRM
+     ===================================================================== */
+  function viewLeads() {
+    var v = S.sub.lview || 'list', src = S.sub.lsrc || 'all', stg = S.sub.lstage || 'all', tn = S.sub.ltn || 'all';
+    $('#view').innerHTML = '<div class="toolbar"><div class="search grow">' + ic('search') + '<input class="inp" id="lq" placeholder="Naam, mobile ya campaign" value="' + esc(S.sub.lq || '') + '"></div>' +
+      '<div class="seg" id="lView"><button data-v="list"' + (v === 'list' ? ' class="on"' : '') + '>List</button><button data-v="board"' + (v === 'board' ? ' class="on"' : '') + '>Pipeline</button></div>' +
+      '<select class="inp" id="lStage" style="width:auto"><option value="all">Saare stage</option>' + STAGES.map(function (s) { return '<option value="' + s[0] + '"' + (stg === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select>' +
+      '<select class="inp" id="lTn" style="width:auto"><option value="all">Saare numbers</option>' + S.tracked.map(function (t) { return '<option value="' + t.id + '"' + (tn === t.id ? ' selected' : '') + '>' + esc(t.label) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="chips scroll" id="lSrc" style="margin-bottom:14px">' + [['all', 'Sab']].concat(SOURCES).map(function (s) { return '<button class="chip' + (src === s[0] ? ' on' : '') + '" data-s="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div><div id="lBody"><div class="loader"><div class="spin"></div></div></div>';
+    $('#lView').onclick = function (e) { var b = e.target.closest('button'); if (b) { S.sub.lview = b.dataset.v; viewLeads(); } };
+    $('#lSrc').onclick = function (e) { var b = e.target.closest('.chip'); if (b) { S.sub.lsrc = b.dataset.s; viewLeads(); } };
+    $('#lStage').onchange = function (e) { S.sub.lstage = e.target.value; viewLeads(); };
+    $('#lTn').onchange = function (e) { S.sub.ltn = e.target.value; viewLeads(); };
+    $('#lq').oninput = debounce(function (e) { S.sub.lq = e.target.value; loadLeads(); }, 300);
+    return loadLeads();
+  }
+  function loadLeads() {
+    var q = bq({ eq: { clinic_id: S.clinic.id }, order: ['last_activity_at', false], limit: 500 });
+    if (S.sub.lsrc && S.sub.lsrc !== 'all') q.eq.source = S.sub.lsrc;
+    if (S.sub.lstage && S.sub.lstage !== 'all' && S.sub.lview !== 'board') q.eq.stage = S.sub.lstage;
+    if (S.sub.ltn && S.sub.ltn !== 'all') q.eq.tracked_number_id = S.sub.ltn;
+    if (S.sub.lq) q.search = { cols: ['name', 'mobile', 'campaign'], q: S.sub.lq };
+    return DB.sel('leads', q).then(function (L) {
+      S.leadsCache = L;
+      var box = $('#lBody'); if (!box) return;
+      if (S.sub.lview === 'board') {
+        box.innerHTML = '<div class="board">' + STAGES.map(function (s) {
+          var items = L.filter(function (l) { return l.stage === s[0]; });
+          return '<div class="col" data-stage="' + s[0] + '"><h4>' + s[1] + ' <span class="pill">' + items.length + '</span></h4>' + items.map(function (l) {
+            return '<div class="lcard" draggable="true" data-lead="' + l.id + '"><div class="nm">' + esc(l.name || cleanMob(l.mobile)) + '</div><div class="meta">' + esc([cleanMob(l.mobile), ago(l.last_activity_at)].join(' • ')) + '</div>' + srcBadge(l.source) + '</div>';
+          }).join('') + '</div>';
+        }).join('') + '</div><p class="muted">Card ko kheench kar dusre column mein chhodo, stage badal jayega. Phone par card kholkar stage badlo.</p>';
+        bindRows(box, {});
+        $$('.lcard', box).forEach(function (c) { c.ondragstart = function (e) { e.dataTransfer.setData('text/plain', c.dataset.lead); }; });
+        $$('.col', box).forEach(function (col) {
+          col.ondragover = function (e) { e.preventDefault(); col.classList.add('over'); };
+          col.ondragleave = function () { col.classList.remove('over'); };
+          col.ondrop = function (e) { e.preventDefault(); col.classList.remove('over'); setStage(e.dataTransfer.getData('text/plain'), col.dataset.stage).then(loadLeads); };
+        });
+      } else {
+        box.innerHTML = '<div class="card"><div class="hd"><h3>' + L.length + ' leads</h3><button class="btn sm" id="lExp">' + ic('download') + 'Excel</button></div><div class="rows">' + (L.length ? L.map(leadRow).join('') : '<div class="empty">Koi lead nahi mili</div>') + '</div></div>';
+        bindRows(box, {});
+        $('#lExp').onclick = function () { exportCsv('leads', L, ['created_at', 'name', 'mobile', 'source', 'campaign', 'stage', 'contacts', 'branch', 'notes']); };
+      }
+    });
+  }
+  function setStage(id, st) {
+    var patch = { stage: st, last_activity_at: new Date().toISOString() };
+    return DB.upd('leads', id, patch).then(function () {
+      return DB.ins('lead_events', { clinic_id: S.clinic.id, lead_id: id, kind: 'stage', detail: 'Stage: ' + stage(st)[1] });
+    }).then(function () { toast('Stage: ' + stage(st)[1] + ' ✓'); }).catch(function (e) { toast(errMsg(e), true); });
+  }
+  function leadFields() {
+    return [
+      { k: 'name', l: 'Naam', t: 'text' },
+      { k: 'mobile', l: 'Mobile', t: 'tel', req: true },
+      { k: 'source', l: 'Lead kahan se aayi?', t: 'chips', req: true, opts: SOURCES, def: 'facebook' },
+      { k: 'campaign', l: 'Campaign / ad ka naam', t: 'text', ph: 'Jaise: Health Camp Dec' },
+      { k: 'branch_id', l: 'Branch', t: 'select', req: true, opts: S.branches.filter(function (b) { return b.active; }).map(function (b) { return [b.id, b.name]; }), def: S.branch !== 'all' ? S.branch : (S.branches[0] || {}).id },
+      { k: 'notes', l: 'Notes', t: 'textarea' }
+    ];
+  }
+  function leadForm(l) {
+    formDrawer(l ? 'Lead edit' : 'Nayi lead', leadFields(), l || null, function (v) {
+      if (l) return DB.upd('leads', l.id, v).then(function () { toast('Update ho gaya ✓'); render(); });
+      return DB.sel('leads', { eq: { clinic_id: S.clinic.id, mobile: v.mobile } }).then(function (ex) {
+        if (ex.length && !confirm('Is number ki lead pehle se hai (' + (ex[0].name || ex[0].mobile) + '). Phir bhi nayi banayein?')) return false;
+        v.clinic_id = S.clinic.id;
+        return DB.ins('leads', v).then(function (x) { return DB.ins('lead_events', { clinic_id: S.clinic.id, lead_id: x.id, kind: 'note', detail: 'Lead haath se add ki' }); }).then(function () { toast('Lead add ho gayi ✓ Welcome WhatsApp queue mein'); if (S.route === 'leads' || S.route === 'dashboard') render(); });
+      });
+    });
+  }
+  function leadDetail(id) {
+    openDrawer('Lead', '<div class="loader"><div class="spin"></div></div>', '');
+    Promise.all([DB.sel('leads', { eq: { id: id } }), DB.sel('lead_events', { eq: { lead_id: id }, order: ['created_at', false] }), DB.sel('message_queue', { eq: { ref_id: id }, order: ['created_at', false] })]).then(function (r) {
+      var l = r[0][0]; if (!l) return closeDrawer();
+      var ev = r[1].map(function (e) { return { t: e.created_at, d: e.detail || e.kind }; }).concat(r[2].map(function (m) { return { t: m.created_at, d: 'WhatsApp: ' + tplName(m.template_key) + ' (' + m.status + ')' }; })).sort(function (a, b) { return a.t < b.t ? 1 : -1; });
+      var tn = by(S.tracked, l.tracked_number_id);
+      $('#dTitle').textContent = l.name || cleanMob(l.mobile);
+      $('#dBody').innerHTML = '<div class="chips" style="margin-bottom:12px">' + srcBadge(l.source) + pill(stage(l.stage)[1], stage(l.stage)[2]) + (l.contacts > 1 ? pill(l.contacts + ' baar contact kiya', 'amber') : '') + '</div>' +
+        '<dl class="kv"><dt>Mobile</dt><dd>' + esc(cleanMob(l.mobile)) + '</dd><dt>Branch</dt><dd>' + esc(bName(l.branch_id) || '—') + '</dd><dt>Campaign</dt><dd>' + esc(l.campaign || '—') + '</dd>' +
+        (tn ? '<dt>Ad number</dt><dd>' + esc(tn.label + ' (' + tn.number + ')') + '</dd>' : '') + '<dt>Aayi</dt><dd>' + esc(fmtDate(l.created_at) + ' ' + fmtTime(l.created_at)) + '</dd>' + (l.notes ? '<dt>Notes</dt><dd>' + esc(l.notes) + '</dd>' : '') + '</dl>' +
+        '<div class="mt"><label class="muted" style="font-size:12.5px;font-weight:650">Stage badlo</label><div class="chips" id="lStg" style="margin-top:6px">' + STAGES.map(function (s) { return '<button class="chip' + (s[0] === l.stage ? ' on' : '') + '" data-s="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div></div>' +
+        '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="tel:+91' + cleanMob(l.mobile) + '">' + ic('phone') + 'Call</a><a class="btn" href="' + waLink(l.mobile) + '" target="_blank" rel="noopener">' + ic('wa') + 'WhatsApp</a>' +
+        '<button class="btn pri" id="lBook">' + ic('cal') + 'Appointment book karo</button><button class="btn" id="lEdit">Edit</button></div>' +
+        '<div class="mt"><div class="frow" style="grid-template-columns:1fr auto"><input class="inp" id="lNote" placeholder="Note likho (jaise: kal call karna)"><button class="btn" id="lNoteBtn">Add</button></div></div>' +
+        '<h4 style="margin:18px 0 10px">Timeline</h4><div class="timeline">' + (ev.length ? ev.map(function (e) { return '<div class="tl">' + esc(e.d) + '<small>' + esc(fmtDate(e.t) + ' ' + fmtTime(e.t)) + '</small></div>'; }).join('') : '<div class="muted">Kuch nahi</div>') + '</div>';
+      $('#lStg').onclick = function (e) { var b = e.target.closest('.chip'); if (!b) return; setStage(l.id, b.dataset.s).then(function () { leadDetail(l.id); if (S.route === 'leads') loadLeads(); }); };
+      $('#lEdit').onclick = function () { leadForm(l); };
+      $('#lNoteBtn').onclick = function () { var t = $('#lNote').value.trim(); if (!t) return; DB.ins('lead_events', { clinic_id: S.clinic.id, lead_id: l.id, kind: 'note', detail: t }).then(function () { return DB.upd('leads', l.id, { last_activity_at: new Date().toISOString() }); }).then(function () { leadDetail(l.id); }); };
+      $('#lBook').onclick = function () { bookFromLead(l); };
+    }).catch(function (e) { $('#dBody').innerHTML = '<div class="empty">' + esc(errMsg(e)) + '</div>'; });
+  }
+  function bookFromLead(l) {
+    var p0 = l.patient_id ? DB.sel('patients', { eq: { id: l.patient_id } }) : DB.sel('patients', { eq: { clinic_id: S.clinic.id, mobile: cleanMob(l.mobile) } });
+    p0.then(function (ps) {
+      if (ps[0]) return ps[0];
+      return DB.ins('patients', { clinic_id: S.clinic.id, name: l.name || 'Patient ' + cleanMob(l.mobile).slice(-4), mobile: l.mobile, branch_id: l.branch_id || (S.branches[0] || {}).id, source: l.source, lead_id: l.id });
+    }).then(function (p) {
+      return DB.upd('leads', l.id, { patient_id: p.id }).then(function () { return p; });
+    }).then(function (p) { apptForm({ patient: p, branch_id: l.branch_id, onSaved: function () { setStage(l.id, 'booked'); } }); }).catch(function (e) { toast(errMsg(e), true); });
+  }
+  function tplName(k) { var t = S.templates.filter(function (x) { return x.key === k; })[0]; return t ? t.name : k; }
+
+  /* =====================================================================
+     PATIENTS
+     ===================================================================== */
+  function viewPatients() {
+    $('#view').innerHTML = '<div class="toolbar"><div class="search grow">' + ic('search') + '<input class="inp" id="pq" placeholder="Naam, mobile ya patient ID" value="' + esc(S.sub.pq || '') + '"></div><button class="btn" id="pExp">' + ic('download') + 'Excel</button></div><div id="pBody"><div class="loader"><div class="spin"></div></div></div>';
+    $('#pq').oninput = debounce(function (e) { S.sub.pq = e.target.value; loadPatients(); }, 300);
+    $('#pExp').onclick = function () { exportCsv('patients', S.ptCache || [], ['code', 'name', 'mobile', 'gender', 'age', 'city', 'branch', 'source', 'created_at', 'notes']); };
+    return loadPatients();
+  }
+  function loadPatients() {
+    var q = bq({ eq: { clinic_id: S.clinic.id }, order: ['created_at', false], limit: 500 });
+    if (S.sub.pq) q.search = { cols: ['name', 'mobile', 'code'], q: S.sub.pq };
+    return DB.sel('patients', q).then(function (P) {
+      S.ptCache = P;
+      $('#pBody').innerHTML = '<div class="card"><div class="hd"><h3>' + P.length + ' patients</h3></div><div class="rows">' + (P.length ? P.map(function (p) {
+        return '<div class="row" data-pt="' + p.id + '"><div class="av">' + esc(initials(p.name)) + '</div><div class="mid"><div class="nm">' + esc(p.name) + ' <span class="muted" style="font-weight:500">' + esc(p.code || '') + '</span></div><div class="meta">' +
+          esc([cleanMob(p.mobile), [p.gender, p.age ? p.age + ' yr' : ''].filter(Boolean).join(', '), bName(p.branch_id), 'Added ' + fmtDate(p.created_at)].filter(Boolean).join(' • ')) + '</div></div><div class="right">' + (p.source ? srcBadge(p.source) : '') + contact(p.mobile) + '</div></div>';
+      }).join('') : '<div class="empty">Koi patient nahi mila</div>') + '</div></div>';
+      bindRows($('#pBody'), {});
+    });
+  }
+  function patientFields() {
+    return [
+      { k: 'name', l: 'Patient ka naam', t: 'text', req: true },
+      { k: 'mobile', l: 'Mobile', t: 'tel', req: true },
+      { k: 'branch_id', l: 'Branch', t: 'select', req: true, opts: S.branches.filter(function (b) { return b.active; }).map(function (b) { return [b.id, b.name]; }), def: S.branch !== 'all' ? S.branch : (S.branches[0] || {}).id },
+      { k: 'gender', l: 'Gender', t: 'chips', opts: [['Male', 'Male'], ['Female', 'Female'], ['Other', 'Other']] },
+      { k: 'age', l: 'Umar', t: 'number' },
+      { k: 'city', l: 'City / Area', t: 'text' },
+      { k: 'source', l: 'Kaise pata chala?', t: 'select', opts: SOURCES },
+      { k: 'notes', l: 'Notes (bimari, allergy)', t: 'textarea' }
+    ];
+  }
+  function patientForm(p, after) {
+    formDrawer(p ? 'Patient edit' : 'Naya patient', patientFields(), p || null, function (v) {
+      v.age = v.age ? parseInt(v.age, 10) : null;
+      if (p) return DB.upd('patients', p.id, v).then(function (x) { toast('Update ho gaya ✓'); if (after) after(x); else render(); });
+      return DB.sel('patients', { eq: { clinic_id: S.clinic.id, mobile: v.mobile } }).then(function (ex) {
+        if (ex.length && !confirm('Is mobile par pehle se patient hai: ' + ex.map(function (x) { return x.name + ' (' + x.code + ')'; }).join(', ') + '.\nFamily member ho to OK dabayein.')) return false;
+        v.clinic_id = S.clinic.id;
+        return DB.ins('patients', v).then(function (x) { toast('Patient add ho gaya ✓ ' + (x.code || '')); if (after) after(x); else if (S.route === 'patients') render(); });
+      });
+    });
+  }
+  function patientDetail(id) {
+    openDrawer('Patient', '<div class="loader"><div class="spin"></div></div>', '');
+    Promise.all([DB.sel('patients', { eq: { id: id } }), DB.sel('appointments', { eq: { patient_id: id }, order: ['starts_at', false] }), DB.sel('followups', { eq: { patient_id: id }, order: ['due_date', false] })]).then(function (r) {
+      var p = r[0][0]; if (!p) return closeDrawer();
+      $('#dTitle').textContent = p.name;
+      $('#dBody').innerHTML = '<dl class="kv"><dt>Patient ID</dt><dd>' + esc(p.code || '—') + '</dd><dt>Mobile</dt><dd>' + esc(cleanMob(p.mobile)) + '</dd><dt>Branch</dt><dd>' + esc(bName(p.branch_id) || '—') + '</dd>' +
+        '<dt>Gender / umar</dt><dd>' + esc([p.gender, p.age].filter(Boolean).join(', ') || '—') + '</dd><dt>City</dt><dd>' + esc(p.city || '—') + '</dd><dt>Source</dt><dd>' + esc(srcName(p.source)) + '</dd>' + (p.notes ? '<dt>Notes</dt><dd>' + esc(p.notes) + '</dd>' : '') + '</dl>' +
+        '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="pBook">' + ic('cal') + 'Appointment</button><button class="btn" id="pFu">' + ic('repeat') + 'Follow-up</button><button class="btn" id="pEdit">Edit</button>' + contact(p.mobile) + '</div>' +
+        '<h4 style="margin:18px 0 8px">Appointments</h4><div class="card rows">' + (r[1].length ? r[1].map(function (a) { return '<div class="row" data-appt="' + a.id + '"><div class="mid"><div class="nm">' + esc(fmtDate(a.starts_at) + ' • ' + fmtTime(a.starts_at)) + '</div><div class="meta">' + esc([bName(a.branch_id), dName(a.doctor_id), a.reason].filter(Boolean).join(' • ')) + '</div></div>' + apptPill(a.status) + '</div>'; }).join('') : '<div class="empty">Abhi koi appointment nahi</div>') + '</div>' +
+        '<h4 style="margin:18px 0 8px">Follow-ups</h4><div class="card rows">' + (r[2].length ? r[2].map(function (f) { return '<div class="row" data-fu="' + f.id + '"><div class="mid"><div class="nm">' + esc(fmtDate(f.due_date)) + '</div><div class="meta">' + esc([f.every_days ? 'Har ' + everyName(f.every_days) : 'Ek baar', f.note].filter(Boolean).join(' • ')) + '</div></div>' + pill(f.status === 'pending' ? 'Pending' : f.status === 'done' ? 'Done' : f.status, f.status === 'done' ? 'green' : f.status === 'pending' ? 'amber' : '') + '</div>'; }).join('') : '<div class="empty">Koi follow-up nahi</div>') + '</div>';
+      r[1].forEach(function (a) { a.patient = p; }); r[2].forEach(function (f) { f.patient = p; });
+      bindRows($('#dBody'), { appt: r[1], fu: r[2] });
+      $('#pBook').onclick = function () { apptForm({ patient: p }); };
+      $('#pFu').onclick = function () { followupForm({ patient: p }); };
+      $('#pEdit').onclick = function () { patientForm(p, function () { patientDetail(p.id); }); };
+    });
+  }
+
+  /* patient picker used by appointment + follow-up forms */
+  function pickerHtml(p) {
+    return '<div class="fld" id="w_patient"><label>Patient <span class="req">*</span></label><div id="pkSel">' + (p ? pickedHtml(p) : '') + '</div>' +
+      '<div id="pkFind"' + (p ? ' class="hide"' : '') + '><div class="search">' + ic('search') + '<input class="inp" id="pkQ" placeholder="Naam ya mobile se dhundho" autocomplete="off"></div><div id="pkRes" class="card rows" style="margin-top:6px;max-height:220px;overflow:auto"></div>' +
+      '<button type="button" class="btn sm mt" id="pkNew">' + ic('plus') + 'Naya patient yahin banao</button></div><div class="msg">Patient chunein</div></div>';
+  }
+  function pickedHtml(p) { return '<div class="info" style="display:flex;align-items:center;gap:10px"><div class="av">' + esc(initials(p.name)) + '</div><div style="flex:1"><b>' + esc(p.name) + '</b><br><span class="muted">' + esc([p.code, cleanMob(p.mobile)].join(' • ')) + '</span></div><button type="button" class="btn sm" id="pkChange">Badlo</button></div>'; }
+  function bindPicker(state, onPick) {
+    function setP(p) { state.patient = p; $('#pkSel').innerHTML = pickedHtml(p); $('#pkFind').classList.add('hide'); $('#w_patient').classList.remove('err'); $('#pkChange').onclick = function () { state.patient = null; $('#pkSel').innerHTML = ''; $('#pkFind').classList.remove('hide'); $('#pkQ').focus(); }; if (onPick) onPick(p); }
+    if (state.patient) setP(state.patient);
+    var q = $('#pkQ'); if (!q) return;
+    q.oninput = debounce(function () {
+      var s = q.value.trim(); if (s.length < 2) { $('#pkRes').innerHTML = ''; return; }
+      var digits = cleanMob(s);
+      DB.sel('patients', { eq: { clinic_id: S.clinic.id }, search: { cols: ['name', 'mobile', 'code'], q: /^\d{3,}$/.test(digits) && digits.length >= 3 && !/[a-z]/i.test(s) ? digits : s }, limit: 8 }).then(function (P) {
+        $('#pkRes').innerHTML = P.length ? P.map(function (p) { return '<div class="row" data-pick="' + p.id + '"><div class="av">' + esc(initials(p.name)) + '</div><div class="mid"><div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc([p.code, cleanMob(p.mobile), bName(p.branch_id)].join(' • ')) + '</div></div></div>'; }).join('') : '<div class="empty" style="padding:12px">Nahi mila. Naya patient banao.</div>';
+        $$('[data-pick]', $('#pkRes')).forEach(function (el) { el.onclick = function () { setP(by(P, el.dataset.pick)); }; });
+      });
+    }, 250);
+    $('#pkNew').onclick = function () {
+      var s = q.value.trim(), pre = /\d{6,}/.test(s) ? { mobile: cleanMob(s) } : { name: s };
+      formDrawer('Naya patient', patientFields(), pre, function (v) {
+        v.clinic_id = S.clinic.id; v.age = v.age ? parseInt(v.age, 10) : null;
+        return DB.ins('patients', v).then(function (p) { toast('Patient add ho gaya ✓ ' + (p.code || '')); state.reopen(p); return false; });
+      });
+    };
+  }
+
+  /* =====================================================================
+     APPOINTMENTS
+     ===================================================================== */
+  function viewAppointments() {
+    var d = S.sub.day || today(), doc = S.sub.doc || 'all';
+    S.sub.day = d;
+    $('#view').innerHTML = '<div class="toolbar"><div class="daynav"><button class="iconbtn" id="aPrev">' + ic('left') + '</button><b class="big">' + esc(niceDay(d)) + ' <span class="muted" style="font-weight:500">' + esc(fmtDate(d)) + '</span></b><button class="iconbtn" id="aNext">' + ic('right') + '</button></div>' +
+      '<input type="date" class="inp" id="aDate" value="' + d + '" style="width:auto"><button class="btn sm" id="aToday">Aaj</button><div class="grow"></div>' +
+      '<select class="inp" id="aDoc" style="width:auto"><option value="all">Saare doctors</option>' + S.doctors.filter(function (x) { return x.active; }).map(function (x) { return '<option value="' + x.id + '"' + (doc === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select></div><div id="aBody"><div class="loader"><div class="spin"></div></div></div>';
+    $('#aPrev').onclick = function () { S.sub.day = addDays(d, -1); viewAppointments(); };
+    $('#aNext').onclick = function () { S.sub.day = addDays(d, 1); viewAppointments(); };
+    $('#aToday').onclick = function () { S.sub.day = today(); viewAppointments(); };
+    $('#aDate').onchange = function (e) { if (e.target.value) { S.sub.day = e.target.value; viewAppointments(); } };
+    $('#aDoc').onchange = function (e) { S.sub.doc = e.target.value; viewAppointments(); };
+    var q = bq({ eq: { clinic_id: S.clinic.id }, gte: { starts_at: dayStart(d) }, lt: { starts_at: dayStart(addDays(d, 1)) }, order: ['starts_at'], join: { patient: ['patients', 'patient_id'] } });
+    if (doc !== 'all') q.eq.doctor_id = doc;
+    return DB.sel('appointments', q).then(function (A) {
+      var live = A.filter(function (a) { return a.status !== 'cancelled'; }), c = function (s) { return A.filter(function (a) { return a.status === s; }).length; };
+      $('#aBody').innerHTML = '<div class="chips" style="margin-bottom:12px">' + pill(live.length + ' appointments', 'teal') + pill(c('done') + ' done', 'green') + pill(c('booked') + ' booked', 'blue') + (c('no_show') ? pill(c('no_show') + ' no-show', 'red') : '') + (c('cancelled') ? pill(c('cancelled') + ' cancelled') : '') + '</div>' +
+        '<div class="card"><div class="rows">' + (A.length ? A.map(apptRow).join('') : '<div class="empty">Is din koi appointment nahi.<br><button class="btn pri mt" id="aAdd">' + ic('plus') + 'Appointment book karo</button></div>') + '</div></div>';
+      bindRows($('#aBody'), { appt: A });
+      var b = $('#aAdd'); if (b) b.onclick = function () { apptForm({ date: d }); };
+    });
+  }
+  function apptForm(o) {
+    o = o || {};
+    var a = o.appt || null, state = { patient: o.patient || (a && a.patient) || null };
+    var dt = a ? new Date(a.starts_at) : null;
+    var vals = {
+      branch_id: a ? a.branch_id : (o.branch_id || (state.patient && state.patient.branch_id) || (S.branch !== 'all' ? S.branch : (S.branches[0] || {}).id)),
+      doctor_id: a ? a.doctor_id : (S.doctors.filter(function (x) { return x.active; })[0] || {}).id,
+      date: a ? ymd(dt) : (o.date || today()), time: a ? pad(dt.getHours()) + ':' + pad(dt.getMinutes()) : '', reason: a ? a.reason : '', notes: a ? a.notes : ''
+    };
+    var fields = [
+      { k: 'branch_id', l: 'Branch', t: 'select', req: true, opts: S.branches.filter(function (b) { return b.active; }).map(function (b) { return [b.id, b.name]; }) },
+      { k: 'doctor_id', l: 'Doctor', t: 'select', opts: S.doctors.filter(function (x) { return x.active; }).map(function (x) { return [x.id, x.name]; }) },
+      { k: 'date', l: 'Date', t: 'date', req: true },
+      { k: 'time', l: 'Time', t: 'time', req: true, ph: '— Time chunein —' },
+      { k: 'reason', l: 'Problem / reason', t: 'text', ph: 'Jaise: Back pain' },
+      { k: 'notes', l: 'Notes', t: 'textarea' }
+    ];
+    function draw() {
+      fields.forEach(function (f) { f._vals = vals; });
+      openDrawer(a ? 'Appointment edit' : 'Appointment book karo', pickerHtml(state.patient) + '<div id="slotInfo"></div>' + fields.map(function (f) { return fieldHtml(f, vals[f.k]); }).join(''),
+        '<button class="btn" id="fCancel">Cancel</button><button class="btn pri" id="fSave">' + (a ? 'Update' : 'Book karo') + '</button>');
+      state.reopen = function (p) { vals = Object.assign(vals, readForm(fields)); state.patient = p; vals.branch_id = vals.branch_id || p.branch_id; draw(); };
+      bindPicker(state, function (p) { if (!a && p.branch_id) { var bs = $('#f_branch_id'); if (bs && !bs.value) bs.value = p.branch_id; } });
+      bindForm(fields, debounce(slotCheck, 250));
+      $('#fCancel').onclick = closeDrawer;
+      $('#fSave').onclick = save;
+    }
+    function slotCheck(v) {
+      var box = $('#slotInfo'); if (!box || !v.date || !v.time) { if (box) box.innerHTML = ''; return; }
+      var st = new Date(v.date + 'T' + v.time + ':00');
+      DB.sel('appointments', { eq: { clinic_id: S.clinic.id, branch_id: v.branch_id }, gte: { starts_at: new Date(st.getTime() - 14 * 60000).toISOString() }, lte: { starts_at: new Date(st.getTime() + 14 * 60000).toISOString() } }).then(function (A) {
+        var clash = A.filter(function (x) { return x.status !== 'cancelled' && (!a || x.id !== a.id) && (!v.doctor_id || !x.doctor_id || x.doctor_id === v.doctor_id); });
+        box.innerHTML = clash.length ? '<div class="warn" style="margin-bottom:12px">Is time ke aas-paas ' + clash.length + ' appointment pehle se hai. Phir bhi book kar sakte ho.</div>' : '';
+      }).catch(function () {});
+    }
+    function save() {
+      var v = validate(fields); if (!state.patient) { $('#w_patient').classList.add('err'); toast('Patient chunein', true); return; } if (!v) return;
+      var row = { branch_id: v.branch_id, doctor_id: v.doctor_id || null, starts_at: new Date(v.date + 'T' + v.time + ':00').toISOString(), reason: v.reason, notes: v.notes, patient_id: state.patient.id };
+      var b = $('#fSave'); b.disabled = true; b.textContent = 'Saving…';
+      (a ? DB.upd('appointments', a.id, row) : DB.ins('appointments', Object.assign(row, { clinic_id: S.clinic.id, status: 'booked' }))).then(function () {
+        closeDrawer(); toast(a ? 'Appointment update ho gaya ✓' : 'Appointment book ✓ Confirm WhatsApp queue mein');
+        if (o.onSaved) o.onSaved();
+        if (!a && S.route === 'appointments') S.sub.day = v.date;
+        render();
+      }).catch(function (e) { b.disabled = false; b.textContent = a ? 'Update' : 'Book karo'; toast(errMsg(e), true); });
+    }
+    draw();
+  }
+  function apptDetail(a) {
+    if (!a) return;
+    var p = a.patient || {};
+    openDrawer(p.name || 'Appointment', '<div class="chips" style="margin-bottom:12px">' + apptPill(a.status) + '</div><dl class="kv"><dt>Date</dt><dd>' + esc(niceDay(ymd(new Date(a.starts_at))) + ', ' + fmtDate(a.starts_at)) + '</dd><dt>Time</dt><dd>' + esc(fmtTime(a.starts_at)) + '</dd>' +
+      '<dt>Patient</dt><dd>' + esc((p.name || '') + ' • ' + cleanMob(p.mobile)) + '</dd><dt>Branch</dt><dd>' + esc(bName(a.branch_id)) + '</dd><dt>Doctor</dt><dd>' + esc(dName(a.doctor_id) || '—') + '</dd><dt>Reason</dt><dd>' + esc(a.reason || '—') + '</dd></dl>' +
+      '<h4 style="margin:18px 0 8px">Status badlo</h4><div class="chips" id="aSt">' +
+      [['arrived', 'Aa gaye'], ['done', 'Done (checkup ho gaya)'], ['no_show', 'Nahi aaye (No-show)'], ['cancelled', 'Cancel'], ['booked', 'Booked']].map(function (s) { return '<button class="chip' + (a.status === s[0] ? ' on' : '') + '" data-s="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="aEdit">Edit / time badlo</button><button class="btn" id="aPt">Patient profile</button>' + contact(p.mobile) + '</div>', '');
+    $('#aSt').onclick = function (e) {
+      var b = e.target.closest('.chip'); if (!b) return;
+      var s = b.dataset.s;
+      DB.upd('appointments', a.id, { status: s }).then(function () {
+        toast('Status: ' + APPT_ST[s][0] + ' ✓' + (s === 'no_show' ? ' • Missed WhatsApp queue mein' : ''));
+        a.status = s;
+        if (s === 'done') nextFollowup(a); else { closeDrawer(); render(); }
+      }).catch(function (er) { toast(errMsg(er), true); });
+    };
+    $('#aEdit').onclick = function () { apptForm({ appt: a }); };
+    $('#aPt').onclick = function () { patientDetail(a.patient_id); };
+  }
+  /* after "Done": choose the next follow-up 7 / 15 / 30 days / custom */
+  function nextFollowup(a) {
+    var doc = by(S.doctors, a.doctor_id), def = doc && doc.default_followup_days ? String(doc.default_followup_days) : '';
+    var fields = [
+      { k: 'when', l: 'Agla checkup kab? (1 din pehle WhatsApp jayega)', t: 'chips', opts: [['none', 'Nahi chahiye']].concat(FU_OPTS), def: def && ['7', '15', '30'].indexOf(def) > -1 ? def : 'none' },
+      { k: 'date', l: 'Date chunein', t: 'date', req: true, def: addDays(today(), 7), show: function (v) { return v.when === 'custom'; } },
+      { k: 'repeat', l: 'Har baar repeat karo (jab tak Stop na karo)', t: 'switch', def: false, show: function (v) { return v.when && v.when !== 'none' && v.when !== 'custom'; } },
+      { k: 'note', l: 'Note', t: 'text', show: function (v) { return v.when && v.when !== 'none'; } }
+    ];
+    formDrawer('Checkup ho gaya ✓ Agla follow-up?', fields, null, function (v) {
+      if (v.when === 'none') { render(); return; }
+      var days = v.when === 'custom' ? null : parseInt(v.when, 10);
+      return DB.ins('followups', { clinic_id: S.clinic.id, patient_id: a.patient_id, branch_id: a.branch_id, doctor_id: a.doctor_id, appointment_id: a.id,
+        due_date: days ? addDays(today(), days) : v.date, every_days: days && v.repeat ? days : null, note: v.note || null })
+        .then(function (f) { toast('Follow-up set: ' + fmtDate(f.due_date) + ' ✓'); render(); });
+    });
+  }
+
+  /* =====================================================================
+     FOLLOW-UPS
+     ===================================================================== */
+  function viewFollowups() {
+    var f = S.sub.fu || 'due', t = today();
+    var tabs = [['due', 'Overdue + aaj'], ['tomorrow', 'Kal'], ['week', 'Agle 7 din'], ['pending', 'Saare pending'], ['done', 'Done / band']];
+    $('#view').innerHTML = '<div class="chips scroll" id="fTabs" style="margin-bottom:14px">' + tabs.map(function (x) { return '<button class="chip' + (x[0] === f ? ' on' : '') + '" data-f="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div><div id="fBody"><div class="loader"><div class="spin"></div></div></div>';
+    $('#fTabs').onclick = function (e) { var b = e.target.closest('.chip'); if (b) { S.sub.fu = b.dataset.f; viewFollowups(); } };
+    var q = bq({ eq: { clinic_id: S.clinic.id }, order: ['due_date', f !== 'done'], join: { patient: ['patients', 'patient_id'] }, limit: 500 });
+    if (f === 'done') q.in = { status: ['done', 'skipped', 'stopped'] }; else q.eq.status = 'pending';
+    if (f === 'due') q.lte = { due_date: t };
+    if (f === 'tomorrow') q.eq.due_date = addDays(t, 1);
+    if (f === 'week') { q.gte = { due_date: t }; q.lte = { due_date: addDays(t, 7) }; }
+    return DB.sel('followups', q).then(function (F) {
+      $('#fBody').innerHTML = '<div class="card"><div class="hd"><h3>' + F.length + ' follow-ups</h3><button class="btn sm" id="fExp">' + ic('download') + 'Excel</button></div><div class="rows">' + (F.length ? F.map(fuRow).join('') : '<div class="empty">Yahan koi follow-up nahi</div>') + '</div></div>' +
+        '<p class="muted">WhatsApp reminder checkup se 1 din pehle ' + sendHourLabel() + ' baje apne aap jata hai. Repeat wale follow-up "Done" karte hi agli date par set ho jate hain.</p>';
+      bindRows($('#fBody'), { fu: F });
+      $('#fExp').onclick = function () { exportCsv('followups', F, ['due_date', 'patient', 'mobile', 'every_days', 'status', 'branch', 'note']); };
+    });
+  }
+  function sendHourLabel() { var h = (S.clinic.settings || {}).send_hour || 10; return pad(h % 12 || 12) + ':00 ' + (h >= 12 ? 'PM' : 'AM'); }
+  function fuDetail(f) {
+    if (!f) return;
+    var p = f.patient || {};
+    openDrawer(p.name || 'Follow-up', '<dl class="kv"><dt>Checkup date</dt><dd>' + esc(niceDay(f.due_date) + ', ' + fmtDate(f.due_date)) + '</dd><dt>Repeat</dt><dd>' + esc(f.every_days ? 'Har ' + everyName(f.every_days) : 'Ek baar') + '</dd>' +
+      '<dt>Patient</dt><dd>' + esc((p.name || '') + ' • ' + cleanMob(p.mobile)) + '</dd><dt>Branch</dt><dd>' + esc(bName(f.branch_id) || '—') + '</dd><dt>Doctor</dt><dd>' + esc(dName(f.doctor_id) || '—') + '</dd><dt>Status</dt><dd>' + esc(f.status) + '</dd>' + (f.note ? '<dt>Note</dt><dd>' + esc(f.note) + '</dd>' : '') + '</dl>' +
+      '<div class="info mt">WhatsApp reminder: ' + esc(fmtDate(addDays(f.due_date, -1))) + ' ko ' + sendHourLabel() + '</div>' +
+      (f.status === 'pending' ? '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="fDone">' + ic('check') + 'Checkup ho gaya</button><button class="btn" id="fBook">Appointment book karo</button><button class="btn" id="fDate">Date badlo</button><button class="btn" id="fSkip">Skip</button><button class="btn red" id="fStop">Band karo (Stop)</button></div>' : '') +
+      '<div class="mt">' + contact(p.mobile) + '</div>', '');
+    function done(st) { DB.rpc('complete_followup', { p_id: f.id, p_status: st }).then(function (nid) { toast(st === 'stopped' ? 'Follow-up band ✓' : nid ? 'Ho gaya ✓ Agla follow-up set' : 'Ho gaya ✓'); closeDrawer(); render(); }).catch(function (e) { toast(errMsg(e), true); }); }
+    if (f.status !== 'pending') return;
+    $('#fDone').onclick = function () { done('done'); };
+    $('#fSkip').onclick = function () { done('skipped'); };
+    $('#fStop').onclick = function () { if (confirm('Is patient ke reminders band karein?')) done('stopped'); };
+    $('#fBook').onclick = function () { apptForm({ patient: p, date: f.due_date, branch_id: f.branch_id }); };
+    $('#fDate').onclick = function () { formDrawer('Follow-up date badlo', [{ k: 'due_date', l: 'Nayi date', t: 'date', req: true }], { due_date: f.due_date }, function (v) { return DB.upd('followups', f.id, v).then(function () { toast('Date badal di ✓'); render(); }); }); };
+  }
+  function followupForm(o) {
+    o = o || {};
+    var state = { patient: o.patient || null };
+    var fields = [
+      { k: 'branch_id', l: 'Branch', t: 'select', req: true, opts: S.branches.filter(function (b) { return b.active; }).map(function (b) { return [b.id, b.name]; }) },
+      { k: 'doctor_id', l: 'Doctor', t: 'select', opts: S.doctors.filter(function (x) { return x.active; }).map(function (x) { return [x.id, x.name]; }) },
+      { k: 'when', l: 'Checkup kitne din baad?', t: 'chips', req: true, opts: FU_OPTS },
+      { k: 'date', l: 'Date', t: 'date', req: true, show: function (v) { return v.when === 'custom'; } },
+      { k: 'repeat', l: 'Har baar repeat karo (har 7 / 15 din / mahine)', t: 'switch', show: function (v) { return v.when && v.when !== 'custom'; } },
+      { k: 'time', l: 'Time (optional)', t: 'time' },
+      { k: 'note', l: 'Note', t: 'text', ph: 'Jaise: Sugar check' }
+    ];
+    var vals = { branch_id: (state.patient && state.patient.branch_id) || (S.branch !== 'all' ? S.branch : (S.branches[0] || {}).id), doctor_id: (S.doctors[0] || {}).id, when: '15', date: addDays(today(), 7), repeat: true };
+    function draw() {
+      fields.forEach(function (f) { f._vals = vals; });
+      openDrawer('Follow-up / checkup reminder', pickerHtml(state.patient) + fields.map(function (f) { return fieldHtml(f, vals[f.k]); }).join('') + '<div class="info" id="fuInfo"></div>',
+        '<button class="btn" id="fCancel">Cancel</button><button class="btn pri" id="fSave">Save</button>');
+      state.reopen = function (p) { vals = Object.assign(vals, readForm(fields)); state.patient = p; draw(); };
+      bindPicker(state);
+      bindForm(fields, function (v) {
+        var d = v.when === 'custom' ? v.date : (v.when ? addDays(today(), parseInt(v.when, 10)) : '');
+        $('#fuInfo').innerHTML = d ? 'Checkup: <b>' + esc(niceDay(d) + ', ' + fmtDate(d)) + '</b> • WhatsApp reminder ' + esc(fmtDate(addDays(d, -1))) + ' ko ' + sendHourLabel() + (v.repeat && v.when !== 'custom' ? ' • phir har ' + everyName(parseInt(v.when, 10)) : '') : 'Din chunein';
+      });
+      $('#fCancel').onclick = closeDrawer;
+      $('#fSave').onclick = function () {
+        var v = validate(fields); if (!state.patient) { $('#w_patient').classList.add('err'); toast('Patient chunein', true); return; } if (!v) return;
+        var days = v.when === 'custom' ? null : parseInt(v.when, 10);
+        DB.ins('followups', { clinic_id: S.clinic.id, patient_id: state.patient.id, branch_id: v.branch_id, doctor_id: v.doctor_id || null, due_date: days ? addDays(today(), days) : v.date,
+          due_time: v.time || null, every_days: days && v.repeat ? days : null, note: v.note || null }).then(function (x) { closeDrawer(); toast('Follow-up set: ' + fmtDate(x.due_date) + ' ✓'); render(); }).catch(function (e) { toast(errMsg(e), true); });
+      };
+    }
+    draw();
+  }
+
+  /* =====================================================================
+     WHATSAPP MESSAGES
+     ===================================================================== */
+  function viewMessages() {
+    var tab = S.sub.mtab || 'log', st = S.sub.mst || 'all';
+    $('#view').innerHTML = '<div class="tabs"><a href="javascript:void 0" data-t="log"' + (tab === 'log' ? ' class="on"' : '') + '>Message log</a><a href="javascript:void 0" data-t="tpl"' + (tab === 'tpl' ? ' class="on"' : '') + '>Templates</a></div><div id="mBody"></div>';
+    $$('.tabs a').forEach(function (a) { a.onclick = function () { S.sub.mtab = a.dataset.t; viewMessages(); }; });
+    if (tab === 'tpl') return msgTemplates();
+    $('#mBody').innerHTML = '<div class="chips scroll" id="mSt" style="margin-bottom:14px">' + [['all', 'Sab'], ['queued', 'Queue mein'], ['sent', 'Bhej diye'], ['failed', 'Fail'], ['cancelled', 'Cancelled']].map(function (x) { return '<button class="chip' + (st === x[0] ? ' on' : '') + '" data-s="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div><div id="mList"><div class="loader"><div class="spin"></div></div></div>';
+    $('#mSt').onclick = function (e) { var b = e.target.closest('.chip'); if (b) { S.sub.mst = b.dataset.s; viewMessages(); } };
+    var q = { eq: { clinic_id: S.clinic.id }, order: ['created_at', false], limit: 300 };
+    if (st !== 'all') q.eq.status = st;
+    return DB.sel('message_queue', q).then(function (M) {
+      var cls = { queued: 'amber', sending: 'amber', sent: 'green', failed: 'red', cancelled: '' };
+      $('#mList').innerHTML = '<div class="card"><div class="rows">' + (M.length ? M.map(function (m) {
+        return '<div class="row" style="cursor:default"><div class="av" style="color:var(--wa);background:#eafaf0">' + ic('wa') + '</div><div class="mid"><div class="nm">' + esc(tplName(m.template_key)) + '</div><div class="meta">' + esc([m.to_name, cleanMob(m.to_mobile), fmtDate(m.created_at) + ' ' + fmtTime(m.created_at), m.error].filter(Boolean).join(' • ')) + '</div></div>' + pill(m.status, cls[m.status]) + '</div>';
+      }).join('') : '<div class="empty">Koi message nahi</div>') + '</div></div><p class="muted">"Queue mein" wale messages WhatsApp connector (Getgabs / Sheet bridge) har 5 minute mein utha kar bhejta hai.</p>';
+    });
+  }
+  function msgTemplates() {
+    $('#mBody').innerHTML = '<div class="info" style="margin-bottom:14px">Asli WhatsApp template Getgabs / Meta mein approve hota hai. Yahan har template ko ON / OFF karo aur batao ki Sheet bridge kis tab mein row daale.</div><div class="card"><div class="rows">' +
+      S.templates.map(function (t) {
+        return '<div class="row" data-tpl="' + t.id + '"><div class="mid"><div class="nm">' + esc(t.name) + ' <span class="muted" style="font-weight:500">' + esc(t.key) + '</span></div><div class="meta">' + esc((t.sheet_tab ? 'Sheet tab: ' + t.sheet_tab + ' • ' : '') + (t.body || '')) + '</div></div>' + pill(t.active ? 'ON' : 'OFF', t.active ? 'green' : '') + '</div>';
+      }).join('') + '</div></div>';
+    $$('[data-tpl]').forEach(function (el) {
+      el.onclick = function () {
+        var t = by(S.templates, el.dataset.tpl);
+        formDrawer('Template: ' + t.name, [{ k: 'name', l: 'Naam', t: 'text', req: true }, { k: 'body', l: 'Message ka text (preview)', t: 'textarea', hint: 'Variables: {name} {date} {time} {branch} {map} {doctor} {clinic}' },
+          { k: 'sheet_tab', l: 'Sheet bridge tab ka naam', t: 'text' }, { k: 'active', l: 'Ye message bhejna hai (ON)', t: 'switch' }], t, function (v) {
+          return DB.upd('templates', t.id, v).then(reloadRefs).then(function () { toast('Template save ✓'); viewMessages(); });
+        });
+      };
+    });
+  }
+
+  /* =====================================================================
+     SETTINGS
+     ===================================================================== */
+  function viewSettings() {
+    var tab = S.routeArg || 'clinic';
+    var tabs = [['clinic', 'Clinic & reminders'], ['branches', 'Branches'], ['doctors', 'Doctors'], ['staff', 'Staff'], ['numbers', 'Tracked numbers'], ['whatsapp', 'WhatsApp connector'], ['export', 'Export']];
+    $('#view').innerHTML = '<div class="tabs">' + tabs.map(function (x) { return '<a href="#/settings/' + x[0] + '"' + (x[0] === tab ? ' class="on"' : '') + '>' + x[1] + '</a>'; }).join('') + '</div><div id="sBody"></div>';
+    return ({ clinic: setClinic, branches: setBranches, doctors: setDoctors, staff: setStaff, numbers: setNumbers, whatsapp: setWhatsapp, export: setExport }[tab] || setClinic)();
+  }
+  function setClinic() {
+    var c = S.clinic, st = c.settings || {};
+    var toggles = [['appt_confirm', 'Appointment book hote hi confirm message'], ['remind_day_before', 'Appointment se 1 din pehle reminder'], ['remind_2hr', 'Appointment se 2 ghante pehle reminder'], ['followup_reminder', 'Follow-up se 1 din pehle reminder'], ['lead_welcome', 'Nayi lead ko turant welcome message']];
+    $('#sBody').innerHTML = '<div class="grid g2"><div class="card"><div class="hd"><h3>Clinic</h3></div><div class="bd" id="cForm">' +
+      fieldHtml({ k: 'name', l: 'Clinic ka naam', t: 'text', req: true }, c.name) + fieldHtml({ k: 'phone', l: 'Phone', t: 'tel' }, c.phone) + fieldHtml({ k: 'city', l: 'City', t: 'text' }, c.city) +
+      '<button class="btn pri" id="cSave">Save</button></div></div>' +
+      '<div class="card"><div class="hd"><h3>WhatsApp reminders</h3></div><div class="bd">' + toggles.map(function (t) { return '<div class="setrow"><div class="tx">' + t[1] + '</div><label class="sw"><input type="checkbox" data-st="' + t[0] + '"' + (st[t[0]] !== false ? ' checked' : '') + '><span></span></label></div>'; }).join('') +
+      '<div class="setrow"><div class="tx">"1 din pehle" wale message kitne baje jayein<small>Appointment aur follow-up dono ke liye</small></div><select class="inp" id="sHour" style="width:auto">' + [8, 9, 10, 11, 12, 16, 18].map(function (h) { return '<option value="' + h + '"' + ((st.send_hour || 10) === h ? ' selected' : '') + '>' + pad(h % 12 || 12) + ':00 ' + (h >= 12 ? 'PM' : 'AM') + '</option>'; }).join('') + '</select></div></div></div></div>' +
+      '<div class="card mt"><div class="bd"><dl class="kv"><dt>Plan</dt><dd>' + esc(c.plan) + '</dd><dt>Licence</dt><dd>' + esc(c.licence_until ? 'Valid till ' + fmtDate(c.licence_until) : 'Active') + '</dd></dl></div></div>';
+    var f = [{ k: 'name', t: 'text', req: true }, { k: 'phone', t: 'tel' }, { k: 'city', t: 'text' }];
+    bindForm(f);
+    $('#cSave').onclick = function () { var v = validate(f); if (!v) return; DB.upd('clinics', c.id, v).then(function (x) { Object.assign(S.clinic, x || v); toast('Save ho gaya ✓'); }).catch(function (e) { toast(errMsg(e), true); }); };
+    function saveSt() {
+      var s = Object.assign({}, S.clinic.settings || {});
+      $$('[data-st]').forEach(function (i) { s[i.dataset.st] = i.checked; }); s.send_hour = parseInt($('#sHour').value, 10);
+      DB.upd('clinics', c.id, { settings: s }).then(function () { S.clinic.settings = s; toast('Reminder settings save ✓'); }).catch(function (e) { toast(errMsg(e), true); });
+    }
+    $$('[data-st]').forEach(function (i) { i.onchange = saveSt; }); $('#sHour').onchange = saveSt;
+  }
+  function listCard(title, rows, addLabel) { return '<div class="card"><div class="hd"><h3>' + title + '</h3>' + (addLabel ? '<button class="btn sm pri" id="sAdd">' + ic('plus') + addLabel + '</button>' : '') + '</div><div class="rows">' + (rows || '<div class="empty">Abhi kuch nahi</div>') + '</div></div>'; }
+  function setBranches() {
+    $('#sBody').innerHTML = listCard('Branches', S.branches.map(function (b) { return '<div class="row" data-id="' + b.id + '"><div class="av">' + esc(initials(b.name)) + '</div><div class="mid"><div class="nm">' + esc(b.name) + '</div><div class="meta">' + esc([b.address, b.timings, b.map_link].filter(Boolean).join(' • ')) + '</div></div>' + pill(b.active ? 'Active' : 'Band', b.active ? 'green' : '') + '</div>'; }).join(''), 'Branch') +
+      '<p class="muted">Har entry mein branch zaroori hai. Branch ka map link WhatsApp message mein apne aap jata hai.</p>';
+    var fields = [{ k: 'name', l: 'Branch ka naam', t: 'text', req: true, ph: 'Jaise: Indore - Mahalaxmi Nagar' }, { k: 'address', l: 'Address', t: 'text' }, { k: 'map_link', l: 'Google Maps link', t: 'text', ph: 'https://maps.app.goo.gl/...' }, { k: 'timings', l: 'Timings', t: 'text', ph: '10 AM - 8 PM' }, { k: 'active', l: 'Active', t: 'switch', def: true }];
+    function edit(b) { formDrawer(b ? 'Branch edit' : 'Nayi branch', fields, b, function (v) { return (b ? DB.upd('branches', b.id, v) : DB.ins('branches', Object.assign(v, { clinic_id: S.clinic.id, sort: S.branches.length + 1 }))).then(reloadRefs).then(function () { toast('Save ✓'); shellRefreshBranches(); viewSettings(); }); }); }
+    $('#sAdd').onclick = function () { edit(null); };
+    $$('#sBody [data-id]').forEach(function (el) { el.onclick = function () { edit(by(S.branches, el.dataset.id)); }; });
+  }
+  function shellRefreshBranches() { var s = $('#branchSel'); if (s) s.innerHTML = branchOpts(S.branch, true); }
+  function setDoctors() {
+    $('#sBody').innerHTML = listCard('Doctors', S.doctors.map(function (d) { return '<div class="row" data-id="' + d.id + '"><div class="av">' + esc(initials(d.name)) + '</div><div class="mid"><div class="nm">' + esc(d.name) + '</div><div class="meta">' + esc([d.speciality, d.branch_id ? bName(d.branch_id) : 'Saari branches', d.default_followup_days ? 'Default follow-up: ' + everyName(d.default_followup_days) : ''].filter(Boolean).join(' • ')) + '</div></div>' + pill(d.active ? 'Active' : 'Band', d.active ? 'green' : '') + '</div>'; }).join(''), 'Doctor');
+    var fields = [{ k: 'name', l: 'Doctor ka naam', t: 'text', req: true }, { k: 'phone', l: 'Phone', t: 'tel' }, { k: 'speciality', l: 'Speciality', t: 'text' },
+      { k: 'branch_id', l: 'Branch', t: 'select', ph: 'Saari branches', opts: S.branches.map(function (b) { return [b.id, b.name]; }) },
+      { k: 'default_followup_days', l: 'Default follow-up (Done dabane par pehle se chuna rahega)', t: 'chips', opts: [['', 'Koi nahi'], ['7', '7 din'], ['15', '15 din'], ['30', '1 mahina']] }, { k: 'active', l: 'Active', t: 'switch', def: true }];
+    function edit(d) {
+      var v0 = d ? Object.assign({}, d, { default_followup_days: d.default_followup_days ? String(d.default_followup_days) : '' }) : null;
+      formDrawer(d ? 'Doctor edit' : 'Naya doctor', fields, v0, function (v) {
+        v.branch_id = v.branch_id || null; v.default_followup_days = v.default_followup_days ? parseInt(v.default_followup_days, 10) : null; v.phone = v.phone || null;
+        return (d ? DB.upd('doctors', d.id, v) : DB.ins('doctors', Object.assign(v, { clinic_id: S.clinic.id }))).then(reloadRefs).then(function () { toast('Save ✓'); viewSettings(); });
+      });
+    }
+    $('#sAdd').onclick = function () { edit(null); };
+    $$('#sBody [data-id]').forEach(function (el) { el.onclick = function () { edit(by(S.doctors, el.dataset.id)); }; });
+  }
+  function setStaff() {
+    return Promise.all([DB.sel('profiles', { eq: { clinic_id: S.clinic.id } }), DB.sel('invites', { eq: { clinic_id: S.clinic.id } })]).then(function (r) {
+      $('#sBody').innerHTML = listCard('Staff', r[0].map(function (p) { return '<div class="row" style="cursor:default"><div class="av">' + esc(initials(p.full_name || p.email)) + '</div><div class="mid"><div class="nm">' + esc(p.full_name || p.email) + '</div><div class="meta">' + esc([p.email, p.branch_id ? bName(p.branch_id) : ''].filter(Boolean).join(' • ')) + '</div></div>' + pill(roleName(p.role), 'teal') + '</div>'; }).join('') +
+        r[1].map(function (i) { return '<div class="row" style="cursor:default"><div class="av">' + esc(initials(i.full_name || i.email)) + '</div><div class="mid"><div class="nm">' + esc(i.full_name || i.email) + '</div><div class="meta">' + esc(i.email + ' • Sign up ka intezaar') + '</div></div>' + pill(roleName(i.role), 'amber') + '</div>'; }).join(''), 'Staff add') +
+        '<div class="info mt">Staff add karne ke baad unhe app ka link bhejo. Wo <b>isi email</b> se "Account banao" karenge to seedha aapke clinic mein judd jayenge.</div>';
+      $('#sAdd').onclick = function () {
+        formDrawer('Staff add karo', [{ k: 'email', l: 'Email', t: 'email', req: true }, { k: 'name', l: 'Naam', t: 'text', req: true }, { k: 'role', l: 'Role', t: 'chips', req: true, opts: ROLES.slice(1), def: 'reception' },
+          { k: 'branch', l: 'Branch (optional)', t: 'select', ph: 'Saari branches', opts: S.branches.map(function (b) { return [b.id, b.name]; }) }], null, function (v) {
+          return DB.rpc('invite_staff', { p_email: v.email, p_name: v.name, p_role: v.role, p_branch: v.branch || null }).then(function () { toast('Staff add ✓'); viewSettings(); });
+        });
+      };
+    });
+  }
+  function rpcUrl(fn) { return (CFG.SUPABASE_URL || 'https://YOUR-PROJECT.supabase.co') + '/rest/v1/rpc/' + fn; }
+  function codeBox(txt) { return '<div class="code"><button class="btn sm copy" data-copy="' + esc(txt) + '">' + ic('copy') + 'Copy</button>' + esc(txt) + '</div>'; }
+  function bindCopy() { $$('[data-copy]').forEach(function (b) { b.onclick = function () { copy(b.dataset.copy); }; }); }
+  function setNumbers() {
+    $('#sBody').innerHTML = listCard('Tracked numbers (ad wale numbers)', S.tracked.map(function (t) {
+      return '<div class="row" data-id="' + t.id + '"><div class="av">' + ic('phone') + '</div><div class="mid"><div class="nm">' + esc(t.label) + '</div><div class="meta">' + esc([t.number, bName(t.branch_id), 'Template: ' + tplName(t.template_key)].filter(Boolean).join(' • ')) + '</div></div>' + srcBadge(t.source) + pill(t.active ? 'ON' : 'OFF', t.active ? 'green' : '') + '</div>';
+    }).join(''), 'Number') +
+      '<div class="info mt">Jis number par call ya missed call aayegi, CRM us number se pehchaanega ki lead kis ad / platform / branch ki hai, aur usi ka WhatsApp template bhejega. Ek hi number 24 ghante mein dobara call kare to dobara message nahi jayega.</div>';
+    var fields = [{ k: 'number', l: 'Ad wala number (jis par call aati hai)', t: 'tel', req: true }, { k: 'label', l: 'Naam', t: 'text', req: true, ph: 'Jaise: Facebook Ad - Indore' },
+      { k: 'source', l: 'Platform', t: 'chips', req: true, opts: SOURCES, def: 'facebook' },
+      { k: 'branch_id', l: 'Branch', t: 'select', opts: S.branches.map(function (b) { return [b.id, b.name]; }) },
+      { k: 'template_key', l: 'Kaunsa WhatsApp bheje', t: 'select', req: true, opts: S.templates.map(function (x) { return [x.key, x.name]; }), def: 'lead_welcome' }, { k: 'active', l: 'Active', t: 'switch', def: true }];
+    function edit(t) {
+      formDrawer(t ? 'Number edit' : 'Naya tracked number', fields, t, function (v) {
+        v.branch_id = v.branch_id || null;
+        return (t ? DB.upd('tracked_numbers', t.id, v) : DB.ins('tracked_numbers', Object.assign(v, { clinic_id: S.clinic.id }))).then(reloadRefs).then(function () { toast('Save ✓'); viewSettings(); });
+      }, t ? '<button class="btn" id="tGuide" style="margin-right:auto">MacroDroid setup</button>' : '');
+      if (t) $('#tGuide').onclick = function () { macroGuide(t); };
+    }
+    $('#sAdd').onclick = function () { edit(null); };
+    $$('#sBody [data-id]').forEach(function (el) { el.onclick = function () { edit(by(S.tracked, el.dataset.id)); }; });
+  }
+  function macroGuide(t) {
+    var body = '{"p_key":"' + S.clinic.webhook_key + '","p_caller":"[call_number]","p_called":"' + t.number + '","p_kind":"call"}';
+    openDrawer('MacroDroid: ' + t.label,
+      '<div class="info">Ye setup <b>us phone</b> mein karo jisme ' + esc(t.number) + ' wala SIM hai. Dual SIM ho to har SIM ka alag macro banao, har macro mein uska apna number.</div>' +
+      '<ol style="padding-left:18px;line-height:1.7"><li>MacroDroid → <b>Add Macro</b> → naam: <b>' + esc(t.label) + '</b></li>' +
+      '<li><b>Trigger:</b> Call Incoming → Any Number' + ' (dual SIM: is number ka SIM chuno)</li><li><b>Action:</b> HTTP Request → Method <b>POST</b></li>' +
+      '<li><b>URL:</b></li></ol>' + codeBox(rpcUrl('track_call')) +
+      '<ol start="5" style="padding-left:18px;line-height:1.7"><li><b>Header Params</b> tab → do header add karo:</li></ol>' + codeBox('apikey: ' + (CFG.SUPABASE_KEY || 'YOUR-PUBLISHABLE-KEY')) + '<div class="sp"></div>' + codeBox('Content-Type: application/json') +
+      '<ol start="6" style="padding-left:18px;line-height:1.7"><li><b>Content Body</b> tab → type <b>application/json</b>, ye body daalo. <b>[call_number]</b> ko "..." button se Call Number magic text se badal do:</li></ol>' + codeBox(body) +
+      '<ol start="7" style="padding-left:18px;line-height:1.7"><li>Save karo, Battery = Unrestricted, Autostart ON.</li></ol>' +
+      '<div class="card mt"><div class="bd"><b>Bina phone ke test karo</b><p class="muted" style="margin:4px 0 10px">Ek nakli call bhejo, Leads mein nayi lead dikhni chahiye.</p><div class="frow" style="grid-template-columns:1fr auto"><input class="inp" id="tCaller" placeholder="Caller ka number (apna number)"><button class="btn pri" id="tTest">Test call</button></div></div></div>', '');
+    bindCopy();
+    $('#tTest').onclick = function () {
+      var m = cleanMob($('#tCaller').value); if (m.length !== 10) return toast('10 digit number daalo', true);
+      DB.rpc('track_call', { p_key: S.clinic.webhook_key, p_caller: m, p_called: t.number, p_kind: 'call' }).then(function (r) { toast(String(r)); }).catch(function (e) { toast(errMsg(e), true); });
+    };
+  }
+  function setWhatsapp() {
+    var c = S.clinic;
+    $('#sBody').innerHTML = '<div class="grid g2"><div class="card"><div class="hd"><h3>Connector</h3></div><div class="bd">' +
+      '<div class="setrow"><div class="tx"><b>Sheet bridge (Getgabs)</b><small>Abhi wala tarika: app Google Sheet ke tab mein row daalega, Getgabs wahan se template bhejega.</small></div>' + pill('Active', 'green') + '</div>' +
+      '<div class="setrow"><div class="tx"><b>Getgabs API (direct)</b><small>Getgabs se API key aur docs milte hi chalu hoga.</small></div>' + pill('Upcoming', 'amber') + '</div>' +
+      '<div class="setrow"><div class="tx"><b>Meta WhatsApp Cloud API</b><small>Zeta-Connect ke saare clients ke liye.</small></div>' + pill('Upcoming', 'amber') + '</div></div></div>' +
+      '<div class="card"><div class="hd"><h3>Keys</h3></div><div class="bd"><p class="muted" style="margin-top:0">Ye keys kisi ko public mat karna. Sirf MacroDroid, Sheet bridge aur lead form tools mein daalo.</p><b>Webhook key</b> (calls aur lead forms)' + codeBox(c.webhook_key) + '<div class="sp"></div><b>Bridge key</b> (Google Sheet bridge)' + codeBox(c.bridge_key) + '</div></div></div>' +
+      '<div class="card mt"><div class="hd"><h3>Sheet bridge setup (5 minute)</h3></div><div class="bd"><ol style="padding-left:18px;line-height:1.8;margin-top:0">' +
+      '<li>Ek Google Sheet kholo (ya Patidar wali) → Extensions → Apps Script.</li><li>Repo ki <b>bridge/SheetBridge.gs</b> file ka code paste karo, upar ye 3 cheezein bharo:</li></ol>' +
+      codeBox("const SUPABASE_URL = '" + (CFG.SUPABASE_URL || '') + "';\nconst SUPABASE_KEY = '" + (CFG.SUPABASE_KEY || '') + "';\nconst BRIDGE_KEY = '" + c.bridge_key + "';") +
+      '<ol start="3" style="padding-left:18px;line-height:1.8"><li><b>setupBridge</b> chuno → Run → Allow. Har template ka tab ban jayega aur har 5 minute mein messages aayenge.</li>' +
+      '<li>Getgabs mein har tab ke liye "New row" automation banao (number column: <b>Phone with 91</b>), apna approved template chuno.</li></ol></div></div>' +
+      '<div class="card mt"><div class="hd"><h3>Facebook / Instagram / Google lead forms</h3></div><div class="bd"><p style="margin-top:0">Make, Pabbly ya Zapier mein "Lead aaye to HTTP request" banao:</p>' +
+      '<b>URL (POST)</b>' + codeBox(rpcUrl('capture_lead')) + '<div class="sp"></div><b>Headers</b>' + codeBox('apikey: ' + (CFG.SUPABASE_KEY || '') + '\nContent-Type: application/json') + '<div class="sp"></div><b>Body</b>' +
+      codeBox('{"p_key":"' + c.webhook_key + '","p_mobile":"{{phone}}","p_name":"{{full_name}}","p_source":"facebook","p_campaign":"{{campaign_name}}","p_branch":"Indore"}') +
+      '<p class="muted">p_source: facebook / instagram / google. p_branch: branch ke naam ka koi hissa.</p></div></div>';
+    bindCopy();
+  }
+  function setExport() {
+    var items = [['leads', 'Leads'], ['patients', 'Patients'], ['appointments', 'Appointments'], ['followups', 'Follow-ups'], ['message_queue', 'WhatsApp messages']];
+    $('#sBody').innerHTML = '<div class="card"><div class="hd"><h3>Excel / CSV export</h3></div><div class="bd"><div class="frow" style="margin-bottom:12px"><div class="fld"><label>From</label><input type="date" class="inp" id="eFrom" value="' + addDays(today(), -30) + '"></div><div class="fld"><label>To</label><input type="date" class="inp" id="eTo" value="' + today() + '"></div></div>' +
+      '<div class="chips">' + items.map(function (x) { return '<button class="btn" data-e="' + x[0] + '">' + ic('download') + x[1] + '</button>'; }).join('') + '</div><p class="muted">Branch filter (upar) bhi lagta hai. File Excel mein seedha khulti hai.</p></div></div>';
+    $$('[data-e]').forEach(function (b) {
+      b.onclick = function () {
+        var t = b.dataset.e, from = dayStart($('#eFrom').value), to = dayStart(addDays($('#eTo').value, 1));
+        var col = t === 'appointments' ? 'starts_at' : 'created_at', q = { eq: { clinic_id: S.clinic.id }, gte: {}, lt: {}, order: [col], limit: 10000 };
+        q.gte[col] = from; q.lt[col] = to;
+        if (t !== 'message_queue') bq(q);
+        if (t === 'appointments' || t === 'followups') q.join = { patient: ['patients', 'patient_id'] };
+        DB.sel(t, q).then(function (rows) {
+          var cols = { leads: ['created_at', 'name', 'mobile', 'source', 'campaign', 'stage', 'contacts', 'branch', 'notes'], patients: ['code', 'name', 'mobile', 'gender', 'age', 'city', 'branch', 'source', 'created_at', 'notes'],
+            appointments: ['starts_at', 'patient', 'mobile', 'branch', 'doctor', 'status', 'reason'], followups: ['due_date', 'patient', 'mobile', 'every_days', 'status', 'branch', 'note'], message_queue: ['created_at', 'template_key', 'to_name', 'to_mobile', 'status', 'sent_at', 'error'] }[t];
+          exportCsv(t, rows, cols);
+        }).catch(function (e) { toast(errMsg(e), true); });
+      };
+    });
+  }
+  function exportCsv(name, rows, cols) {
+    function val(r, c) {
+      if (c === 'branch') return bName(r.branch_id); if (c === 'doctor') return dName(r.doctor_id);
+      if (c === 'patient') return r.patient ? r.patient.name : ''; if (c === 'mobile' && r.patient && !r.mobile) return r.patient.mobile;
+      var v = r[c]; if (v && /_at$/.test(c)) return fmtDate(v) + ' ' + fmtTime(v); if (c === 'source') return srcName(v); if (c === 'stage') return stage(v)[1]; return v == null ? '' : v;
+    }
+    var csv = [cols.join(',')].concat(rows.map(function (r) { return cols.map(function (c) { var s = String(val(r, c)); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(','); })).join('\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })); a.download = name + '_' + today() + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+    toast(rows.length + ' rows download ✓');
+  }
+
+  /* =====================================================================
+     ZETA ADMIN (super admin only)
+     ===================================================================== */
+  function viewAdmin() {
+    return DB.sel('clinics', { order: ['created_at', false] }).then(function (C) {
+      $('#view').innerHTML = '<div class="grid g4">' + kpi('Clients', C.length) + kpi('Active', C.filter(function (c) { return c.active; }).length, '', 'var(--green)') + kpi('Band', C.filter(function (c) { return !c.active; }).length, '', 'var(--red)') + kpi('Pro / upar', C.filter(function (c) { return c.plan !== 'starter'; }).length, '', 'var(--violet)') + '</div><div class="sp"></div>' +
+        '<div class="card"><div class="hd"><h3>Saare clinics</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>Clinic</th><th>Plan</th><th>Licence till</th><th>Active</th></tr></thead><tbody>' +
+        C.map(function (c) {
+          return '<tr data-c="' + c.id + '"><td><b>' + esc(c.name) + '</b><br><span class="muted">' + esc([c.city, c.phone, 'Since ' + fmtDate(c.created_at)].filter(Boolean).join(' • ')) + '</span></td>' +
+            '<td><select class="inp" data-k="plan" style="width:auto">' + ['starter', 'pro', 'advanced', 'hospital'].map(function (p) { return '<option' + (p === c.plan ? ' selected' : '') + '>' + p + '</option>'; }).join('') + '</select></td>' +
+            '<td><input type="date" class="inp" data-k="licence_until" value="' + esc(c.licence_until || '') + '" style="width:auto"></td><td><label class="sw"><input type="checkbox" data-k="active"' + (c.active ? ' checked' : '') + '><span></span></label></td></tr>';
+        }).join('') + '</tbody></table></div></div><p class="muted">Kisi clinic ko band karte hi uske saare users ka access ruk jata hai. Licence date nikal jaye to bhi access band.</p>';
+      $$('tr[data-c] [data-k]').forEach(function (el) {
+        el.onchange = function () {
+          var id = el.closest('tr').dataset.c, k = el.dataset.k, p = {}; p[k] = el.type === 'checkbox' ? el.checked : (el.value || null);
+          DB.upd('clinics', id, p).then(function () { toast('Save ✓'); }).catch(function (e) { toast(errMsg(e), true); });
+        };
+      });
+    });
+  }
+
+  /* =====================================================================
+     AUTH + ONBOARDING
+     ===================================================================== */
+  function authView(mode) {
+    mode = mode || 'login';
+    document.body.innerHTML = '<div class="auth"><div class="box"><div class="mk">Z</div><h1>' + (mode === 'login' ? 'Login karein' : mode === 'signup' ? 'Account banao' : 'Password reset') + '</h1><p>' + esc(CFG.APP_NAME || 'Zeta Clinic CRM') + '</p>' +
+      (mode === 'signup' ? '<div class="fld"><label>Aapka naam</label><input class="inp" id="aName"></div>' : '') +
+      '<div class="fld"><label>Email</label><input class="inp" id="aEmail" type="email" autocomplete="email"></div>' +
+      (mode !== 'reset' ? '<div class="fld"><label>Password</label><input class="inp" id="aPw" type="password" autocomplete="' + (mode === 'login' ? 'current-password' : 'new-password') + '"></div>' : '') +
+      '<button class="btn pri" id="aGo" style="width:100%;padding:11px">' + (mode === 'login' ? 'Login' : mode === 'signup' ? 'Account banao' : 'Reset link bhejo') + '</button>' +
+      '<div class="sw2">' + (mode === 'login' ? 'Naya clinic / staff? <a href="javascript:void 0" id="aSw">Account banao</a><br><a href="javascript:void 0" id="aRs">Password bhool gaye?</a>' : '<a href="javascript:void 0" id="aSw">Login par wapas</a>') + '</div>' +
+      (DB.demo ? '<div class="info mt">Demo mode: koi bhi email / password chalega.</div>' : '') + '</div></div><div class="toast" id="toast"></div>';
+    $('#aSw').onclick = function () { authView(mode === 'login' ? 'signup' : 'login'); };
+    var rs = $('#aRs'); if (rs) rs.onclick = function () { authView('reset'); };
+    $('#aGo').onclick = function () {
+      var e = $('#aEmail').value.trim(), p = $('#aPw') ? $('#aPw').value : '', b = $('#aGo');
+      if (!e || (mode !== 'reset' && p.length < 6)) return toast(mode === 'reset' ? 'Email daalo' : 'Email aur kam se kam 6 akshar ka password daalo', true);
+      b.disabled = true;
+      var job = mode === 'login' ? DB.signIn(e, p) : mode === 'signup' ? DB.signUp(e, p, $('#aName').value.trim()) : DB.resetPw(e);
+      job.then(function (r) {
+        if (mode === 'reset') { toast('Reset link email par bheja ✓'); b.disabled = false; return; }
+        if (mode === 'signup' && r && !r.session && !DB.demo) { toast('Account bana ✓ Email confirm karke login karein'); authView('login'); return; }
+        boot();
+      }).catch(function (er) { b.disabled = false; toast(errMsg(er), true); });
+    };
+    document.onkeydown = function (ev) { if (ev.key === 'Enter' && $('#aGo')) $('#aGo').click(); };
+  }
+  function onboarding() {
+    document.body.innerHTML = '<div class="auth"><div class="box" style="width:min(560px,100%)"><div class="mk">Z</div><h1>Apna clinic set karein</h1><p>Ek baar ki setup. Baad mein Settings se badal sakte ho.</p>' +
+      '<div class="fld"><label>Clinic ka naam <span class="req">*</span></label><input class="inp" id="oName" placeholder="Jaise: Dr. A K Patidar Clinic"></div><div class="frow"><div class="fld"><label>Phone</label><input class="inp" id="oPhone" inputmode="numeric"></div><div class="fld"><label>City</label><input class="inp" id="oCity"></div></div>' +
+      '<div class="fld"><label>Main doctor ka naam</label><input class="inp" id="oDoc"></div><label style="font-size:12.5px;font-weight:650">Branches</label><div id="oBr" class="mt"></div><button class="btn sm" id="oAdd">' + ic('plus') + 'Branch add</button>' +
+      '<div class="sp"></div><button class="btn pri" id="oGo" style="width:100%;padding:11px">Clinic banao</button><div class="sw2"><a href="javascript:void 0" id="oOut">Logout</a></div></div></div><div class="toast" id="toast"></div>';
+    function addRow() { var d = document.createElement('div'); d.className = 'brow'; d.innerHTML = '<input class="inp bn" placeholder="Branch ka naam"><input class="inp bm" placeholder="Google Maps link"><button class="iconbtn" type="button">' + ic('x') + '</button>'; d.querySelector('button').onclick = function () { d.remove(); }; $('#oBr').appendChild(d); }
+    addRow();
+    $('#oAdd').onclick = addRow;
+    $('#oOut').onclick = function () { DB.signOut().then(function () { location.reload(); }); };
+    $('#oGo').onclick = function () {
+      var n = $('#oName').value.trim(); if (!n) return toast('Clinic ka naam daalo', true);
+      var br = $$('#oBr .brow').map(function (r) { return { name: r.querySelector('.bn').value.trim(), map_link: r.querySelector('.bm').value.trim() }; }).filter(function (x) { return x.name; });
+      $('#oGo').disabled = true;
+      DB.rpc('create_my_clinic', { p_name: n, p_phone: cleanMob($('#oPhone').value), p_city: $('#oCity').value.trim(), p_branches: br, p_doctor: $('#oDoc').value.trim() })
+        .then(function () { toast('Clinic ban gaya ✓'); boot(); }).catch(function (e) { $('#oGo').disabled = false; toast(errMsg(e), true); });
+    };
+  }
+  function blocked(msg) {
+    document.body.innerHTML = '<div class="auth"><div class="box" style="text-align:center"><div class="mk" style="margin:0 auto 14px">Z</div><h1>Service abhi band hai</h1><p>' + esc(msg) + '</p><button class="btn" id="bOut">Logout</button></div></div>';
+    $('#bOut').onclick = function () { DB.signOut().then(function () { location.reload(); }); };
+  }
+
+  function boot() {
+    document.onkeydown = null;
+    document.body.innerHTML = '<div class="loader" style="min-height:100vh;align-items:center"><div class="spin"></div></div>';
+    DB.session().then(function (s) {
+      if (!s) return authView('login');
+      return DB.me().then(function (m) {
+        if (!m) return authView('login');
+        S.me = m; S.profile = m.profile || { role: 'owner' }; S.clinic = m.clinic;
+        if (!S.clinic) {
+          if (S.profile.role === 'superadmin') { S.clinic = { id: null, name: 'Zeta Admin', settings: {} }; }
+          else return onboarding();
+        }
+        var exp = S.clinic.licence_until && S.clinic.licence_until < today();
+        if (S.clinic.id && (S.clinic.active === false || exp) && !isSuper()) return blocked(exp ? 'Aapka licence ' + fmtDate(S.clinic.licence_until) + ' ko khatam ho gaya. Zeta AI Automations se sampark karein.' : 'Aapka account abhi band hai. Zeta AI Automations se sampark karein.');
+        return (S.clinic.id ? reloadRefs() : Promise.resolve()).then(function () {
+          if (S.branch !== 'all' && !by(S.branches, S.branch)) S.branch = 'all';
+          shell();
+          if (!S.clinic.id) location.hash = '#/admin';
+          window.onhashchange = route; route();
+        });
+      });
+    }).catch(function (e) { document.body.innerHTML = '<div class="auth"><div class="box"><h1>Connect nahi hua</h1><p>' + esc(errMsg(e)) + '</p><button class="btn pri" onclick="location.reload()">Dobara try karo</button></div></div>'; });
+  }
+
+  DB.onAuth(function (ev) {
+    if (ev !== 'PASSWORD_RECOVERY') return;
+    var p = prompt('Naya password daalo (kam se kam 6 akshar)');
+    if (p && p.length >= 6) DB.updatePw(p).then(function () { alert('Password badal gaya ✓'); location.hash = ''; location.reload(); }).catch(function (e) { alert(errMsg(e)); });
+  });
+  boot();
+})();

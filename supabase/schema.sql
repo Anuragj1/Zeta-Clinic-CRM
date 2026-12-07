@@ -1,0 +1,638 @@
+-- =====================================================================
+--  Zeta Clinic CRM  -  database schema (Supabase / Postgres)
+--  Run this whole file ONCE in Supabase:  SQL Editor  ->  New query  ->  paste  ->  Run
+--  Safe to run again: it only creates what is missing.
+-- =====================================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------------
+-- 1. Tenancy: clinics, branches, doctors, users
+-- ---------------------------------------------------------------------
+create table if not exists clinics (
+  id            uuid primary key default gen_random_uuid(),
+  name          text not null,
+  phone         text,
+  city          text,
+  plan          text not null default 'starter',
+  active        boolean not null default true,
+  licence_until date,
+  settings      jsonb not null default '{"remind_day_before":true,"remind_2hr":true,"send_hour":10,"appt_confirm":true,"lead_welcome":true,"followup_reminder":true}'::jsonb,
+  webhook_key   text not null unique default encode(gen_random_bytes(12), 'hex'),
+  bridge_key    text not null unique default encode(gen_random_bytes(16), 'hex'),
+  created_at    timestamptz not null default now()
+);
+
+create table if not exists branches (
+  id         uuid primary key default gen_random_uuid(),
+  clinic_id  uuid not null references clinics(id) on delete cascade,
+  name       text not null,
+  address    text,
+  map_link   text,
+  timings    text,
+  active     boolean not null default true,
+  sort       int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists doctors (
+  id                     uuid primary key default gen_random_uuid(),
+  clinic_id              uuid not null references clinics(id) on delete cascade,
+  name                   text not null,
+  phone                  text,
+  speciality             text,
+  branch_id              uuid references branches(id) on delete set null,   -- null = all branches
+  default_followup_days  int,
+  slot_minutes           int not null default 15,
+  active                 boolean not null default true,
+  created_at             timestamptz not null default now()
+);
+
+-- one row per login. role: superadmin | owner | admin | doctor | reception | telecaller
+create table if not exists profiles (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  clinic_id  uuid references clinics(id) on delete set null,
+  email      text,
+  full_name  text,
+  role       text not null default 'owner',
+  branch_id  uuid references branches(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- staff invited by email; attached automatically when they sign up
+create table if not exists invites (
+  id         uuid primary key default gen_random_uuid(),
+  clinic_id  uuid not null references clinics(id) on delete cascade,
+  email      text not null,
+  full_name  text,
+  role       text not null default 'reception',
+  branch_id  uuid references branches(id) on delete set null,
+  created_at timestamptz not null default now(),
+  unique (clinic_id, email)
+);
+
+-- ---------------------------------------------------------------------
+-- 2. Patients, appointments, follow-ups
+-- ---------------------------------------------------------------------
+create table if not exists patients (
+  id          uuid primary key default gen_random_uuid(),
+  clinic_id   uuid not null references clinics(id) on delete cascade,
+  code        text,
+  name        text not null,
+  mobile      text not null,
+  gender      text,
+  age         int,
+  city        text,
+  branch_id   uuid references branches(id) on delete set null,
+  source      text,
+  lead_id     uuid,
+  notes       text,
+  created_at  timestamptz not null default now()
+);
+create index if not exists patients_clinic_mobile on patients(clinic_id, mobile);
+
+create table if not exists appointments (
+  id           uuid primary key default gen_random_uuid(),
+  clinic_id    uuid not null references clinics(id) on delete cascade,
+  branch_id    uuid not null references branches(id),
+  doctor_id    uuid references doctors(id) on delete set null,
+  patient_id   uuid not null references patients(id) on delete cascade,
+  starts_at    timestamptz not null,
+  duration_min int not null default 15,
+  status       text not null default 'booked',   -- booked | arrived | done | no_show | cancelled
+  reason       text,
+  notes        text,
+  created_at   timestamptz not null default now()
+);
+create index if not exists appts_clinic_start on appointments(clinic_id, starts_at);
+
+create table if not exists followups (
+  id             uuid primary key default gen_random_uuid(),
+  clinic_id      uuid not null references clinics(id) on delete cascade,
+  patient_id     uuid not null references patients(id) on delete cascade,
+  branch_id      uuid references branches(id) on delete set null,
+  doctor_id      uuid references doctors(id) on delete set null,
+  due_date       date not null,
+  due_time       time,
+  every_days     int,                               -- null = once, 7 / 15 / 30 = repeat
+  status         text not null default 'pending',   -- pending | done | skipped | stopped
+  note           text,
+  appointment_id uuid references appointments(id) on delete set null,
+  done_at        timestamptz,
+  created_at     timestamptz not null default now()
+);
+create index if not exists followups_clinic_due on followups(clinic_id, due_date);
+
+-- ---------------------------------------------------------------------
+-- 3. Leads CRM
+-- ---------------------------------------------------------------------
+create table if not exists tracked_numbers (
+  id           uuid primary key default gen_random_uuid(),
+  clinic_id    uuid not null references clinics(id) on delete cascade,
+  number       text not null,           -- 10 digit
+  label        text not null,           -- e.g. "Facebook Ad - Indore"
+  source       text not null default 'call',
+  branch_id    uuid references branches(id) on delete set null,
+  template_key text not null default 'lead_welcome',
+  active       boolean not null default true,
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists leads (
+  id                uuid primary key default gen_random_uuid(),
+  clinic_id         uuid not null references clinics(id) on delete cascade,
+  branch_id         uuid references branches(id) on delete set null,
+  name              text,
+  mobile            text not null,
+  source            text not null default 'other',   -- facebook | instagram | google | call | whatsapp | walkin | referral | other
+  campaign          text,
+  tracked_number_id uuid references tracked_numbers(id) on delete set null,
+  stage             text not null default 'new',      -- new | contacted | interested | booked | visited | lost
+  patient_id        uuid references patients(id) on delete set null,
+  assigned_to       uuid,
+  contacts          int not null default 1,
+  notes             text,
+  last_activity_at  timestamptz not null default now(),
+  created_at        timestamptz not null default now()
+);
+create index if not exists leads_clinic_mobile on leads(clinic_id, mobile);
+create index if not exists leads_clinic_created on leads(clinic_id, created_at);
+
+create table if not exists lead_events (
+  id         uuid primary key default gen_random_uuid(),
+  clinic_id  uuid not null references clinics(id) on delete cascade,
+  lead_id    uuid not null references leads(id) on delete cascade,
+  kind       text not null,          -- call | missed_call | message | form | note | stage | whatsapp
+  detail     text,
+  created_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
+-- 4. WhatsApp: templates + message queue
+-- ---------------------------------------------------------------------
+create table if not exists templates (
+  id         uuid primary key default gen_random_uuid(),
+  clinic_id  uuid not null references clinics(id) on delete cascade,
+  key        text not null,
+  name       text not null,
+  body       text,                  -- preview text (real template is approved in Getgabs / Meta)
+  sheet_tab  text,                  -- Sheet bridge: tab that Getgabs watches for this template
+  active     boolean not null default true,
+  unique (clinic_id, key)
+);
+
+create table if not exists message_queue (
+  id          uuid primary key default gen_random_uuid(),
+  clinic_id   uuid not null references clinics(id) on delete cascade,
+  template_key text not null,
+  to_mobile   text not null,
+  to_name     text,
+  vars        jsonb not null default '{}'::jsonb,   -- name, date, time, branch, map, doctor ...
+  send_after  timestamptz not null default now(),
+  status      text not null default 'queued',      -- queued | sending | sent | failed | cancelled
+  ref_type    text,
+  ref_id      uuid,
+  dedupe_key  text,
+  picked_at   timestamptz,
+  sent_at     timestamptz,
+  error       text,
+  created_at  timestamptz not null default now(),
+  unique (clinic_id, dedupe_key)
+);
+create index if not exists mq_status_send on message_queue(status, send_after);
+
+-- =====================================================================
+-- 5. Helper functions (who am I, which clinic)
+-- =====================================================================
+create or replace function is_super() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where user_id = auth.uid() and role = 'superadmin');
+$$;
+
+-- returns the clinic of the logged-in user, only while that clinic is active
+create or replace function my_clinic() returns uuid
+language sql stable security definer set search_path = public as $$
+  select p.clinic_id from profiles p join clinics c on c.id = p.clinic_id
+  where p.user_id = auth.uid() and c.active and (c.licence_until is null or c.licence_until >= (now() at time zone 'Asia/Kolkata')::date);
+$$;
+
+create or replace function my_role() returns text
+language sql stable security definer set search_path = public as $$
+  select role from profiles where user_id = auth.uid();
+$$;
+
+create or replace function norm_mobile(p text) returns text
+language sql immutable as $$
+  select case when length(d) > 10 then right(d, 10) else d end
+  from (select regexp_replace(coalesce(p, ''), '\D', '', 'g') as d) x;
+$$;
+
+create or replace function ist_now() returns timestamp
+language sql stable as $$ select now() at time zone 'Asia/Kolkata'; $$;
+
+-- =====================================================================
+-- 6. Row Level Security: every clinic sees only its own data
+-- =====================================================================
+do $$
+declare t text;
+begin
+  foreach t in array array['branches','doctors','invites','patients','appointments','followups','tracked_numbers','leads','lead_events','templates','message_queue'] loop
+    execute format('alter table %I enable row level security', t);
+    execute format('drop policy if exists clinic_rw on %I', t);
+    execute format('create policy clinic_rw on %I for all to authenticated using (clinic_id = my_clinic() or is_super()) with check (clinic_id = my_clinic() or is_super())', t);
+  end loop;
+end $$;
+
+alter table clinics enable row level security;
+drop policy if exists clinic_read on clinics;
+create policy clinic_read on clinics for select to authenticated
+  using (id = (select clinic_id from profiles where user_id = auth.uid()) or is_super());
+drop policy if exists clinic_update on clinics;
+create policy clinic_update on clinics for update to authenticated
+  using ((id = my_clinic() and my_role() in ('owner','admin')) or is_super())
+  with check ((id = my_clinic() and my_role() in ('owner','admin')) or is_super());
+
+alter table profiles enable row level security;
+drop policy if exists profile_read on profiles;
+create policy profile_read on profiles for select to authenticated
+  using (user_id = auth.uid() or clinic_id = my_clinic() or is_super());
+drop policy if exists profile_update on profiles;
+create policy profile_update on profiles for update to authenticated
+  using (is_super() or (clinic_id = my_clinic() and my_role() in ('owner','admin')))
+  with check (is_super() or (clinic_id = my_clinic() and my_role() in ('owner','admin')));
+
+-- licence fields can be changed only by the super admin
+create or replace function guard_clinic_update() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_super() then
+    new.plan := old.plan; new.active := old.active; new.licence_until := old.licence_until;
+    new.webhook_key := old.webhook_key;
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_guard_clinic on clinics;
+create trigger trg_guard_clinic before update on clinics for each row execute function guard_clinic_update();
+
+-- a clinic owner cannot make anyone super admin
+create or replace function guard_profile_update() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_super() and coalesce(current_setting('zeta.trusted', true), '') <> '1' then
+    if new.role = 'superadmin' or old.role = 'superadmin' then new.role := old.role; end if;
+    new.clinic_id := old.clinic_id;
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_guard_profile on profiles;
+create trigger trg_guard_profile before update on profiles for each row execute function guard_profile_update();
+
+-- =====================================================================
+-- 7. Sign-up: profile row, invited staff join their clinic
+-- =====================================================================
+create or replace function handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare inv invites%rowtype;
+begin
+  select * into inv from invites where lower(email) = lower(new.email) order by created_at desc limit 1;
+  insert into profiles(user_id, email, full_name, clinic_id, role, branch_id)
+  values (new.id, new.email,
+          coalesce(new.raw_user_meta_data->>'full_name', inv.full_name, split_part(new.email, '@', 1)),
+          inv.clinic_id, coalesce(inv.role, 'owner'), inv.branch_id)
+  on conflict (user_id) do nothing;
+  if inv.id is not null then delete from invites where id = inv.id; end if;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users for each row execute function handle_new_user();
+
+-- =====================================================================
+-- 8. Onboarding: a new owner creates the clinic + branches
+-- =====================================================================
+create or replace function create_my_clinic(p_name text, p_phone text, p_city text, p_branches jsonb, p_doctor text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare cid uuid; b jsonb; i int := 0;
+begin
+  if auth.uid() is null then raise exception 'Login zaroori hai'; end if;
+  if exists (select 1 from profiles where user_id = auth.uid() and clinic_id is not null) then
+    raise exception 'Aapka clinic pehle se bana hua hai';
+  end if;
+  perform set_config('zeta.trusted', '1', true);
+  insert into clinics(name, phone, city) values (p_name, p_phone, p_city) returning id into cid;
+  for b in select * from jsonb_array_elements(coalesce(p_branches, '[]'::jsonb)) loop
+    i := i + 1;
+    insert into branches(clinic_id, name, address, map_link, sort)
+    values (cid, b->>'name', b->>'address', b->>'map_link', i);
+  end loop;
+  if i = 0 then insert into branches(clinic_id, name, sort) values (cid, coalesce(nullif(p_city, ''), 'Main Branch'), 1); end if;
+  if coalesce(p_doctor, '') <> '' then insert into doctors(clinic_id, name) values (cid, p_doctor); end if;
+  update profiles set clinic_id = cid, role = case when role = 'superadmin' then role else 'owner' end where user_id = auth.uid();
+  perform seed_templates(cid);
+  return cid;
+end $$;
+
+create or replace function seed_templates(cid uuid) returns void
+language sql security definer set search_path = public as $$
+  insert into templates(clinic_id, key, name, body, sheet_tab) values
+   (cid, 'lead_welcome',  'Nayi lead: welcome',          'Namaste {name}! {clinic} se sampark karne ke liye dhanyavaad. Appointment ke liye reply karein.', 'WA Lead Welcome'),
+   (cid, 'appt_confirm',  'Appointment confirm',          'Namaste {name}, aapka appointment {date} {time} par {branch} mein book ho gaya hai. Location: {map}', 'WA Appointment Confirm'),
+   (cid, 'appt_1day',     'Appointment: 1 din pehle',     'Reminder: kal {date} {time} par aapka appointment hai. {branch} - {map}', 'WA Appointment 1 Day'),
+   (cid, 'appt_2hr',      'Appointment: 2 ghante pehle',  'Reminder: aaj {time} par aapka appointment hai. {branch} - {map}', 'WA Appointment 2 Hr'),
+   (cid, 'followup_1day', 'Follow-up: 1 din pehle',       'Namaste {name}, kal {date} ko aapka follow-up checkup hai. {branch} - {map}', 'WA Follow-up'),
+   (cid, 'appt_missed',   'Missed appointment',           'Namaste {name}, aaj aap appointment par nahi aa paaye. Naya time book karne ke liye reply karein.', 'WA Missed')
+  on conflict (clinic_id, key) do nothing;
+$$;
+
+-- owner / admin invites a staff member (they then sign up with that email)
+create or replace function invite_staff(p_email text, p_name text, p_role text, p_branch uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare cid uuid := my_clinic(); uid uuid;
+begin
+  if cid is null or my_role() not in ('owner','admin') then raise exception 'Sirf owner / admin staff add kar sakte hain'; end if;
+  if p_role not in ('admin','doctor','reception','telecaller') then raise exception 'Galat role'; end if;
+  perform set_config('zeta.trusted', '1', true);
+  select user_id into uid from profiles where lower(email) = lower(p_email);
+  if uid is not null then
+    if exists (select 1 from profiles where user_id = uid and clinic_id is not null and clinic_id <> cid) then
+      raise exception 'Ye email kisi aur clinic se juda hai';
+    end if;
+    update profiles set clinic_id = cid, role = p_role, branch_id = p_branch, full_name = coalesce(nullif(p_name, ''), full_name) where user_id = uid;
+  else
+    insert into invites(clinic_id, email, full_name, role, branch_id) values (cid, lower(p_email), p_name, p_role, p_branch)
+    on conflict (clinic_id, email) do update set full_name = excluded.full_name, role = excluded.role, branch_id = excluded.branch_id;
+  end if;
+end $$;
+
+-- =====================================================================
+-- 9. Patient code PT-0001 per clinic, mobile always 10 digits
+-- =====================================================================
+create or replace function before_patient() returns trigger
+language plpgsql as $$
+begin
+  new.mobile := norm_mobile(new.mobile);
+  if new.code is null or new.code = '' then
+    new.code := 'PT-' || lpad(((select count(*) from patients where clinic_id = new.clinic_id) + 1)::text, 4, '0');
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_patient on patients;
+create trigger trg_patient before insert or update on patients for each row execute function before_patient();
+
+create or replace function before_lead() returns trigger
+language plpgsql as $$
+begin new.mobile := norm_mobile(new.mobile); return new; end $$;
+drop trigger if exists trg_lead on leads;
+create trigger trg_lead before insert or update on leads for each row execute function before_lead();
+
+-- =====================================================================
+-- 10. WhatsApp queue helpers
+-- =====================================================================
+create or replace function tpl_on(cid uuid, k text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select active from templates where clinic_id = cid and key = k), false);
+$$;
+
+create or replace function queue_msg(cid uuid, k text, mob text, nm text, v jsonb, at timestamptz, rtype text, rid uuid, dkey text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not tpl_on(cid, k) then return; end if;
+  insert into message_queue(clinic_id, template_key, to_mobile, to_name, vars, send_after, ref_type, ref_id, dedupe_key)
+  values (cid, k, norm_mobile(mob), nm, v, at, rtype, rid, dkey)
+  on conflict (clinic_id, dedupe_key) do nothing;
+end $$;
+
+-- variables for an appointment message
+create or replace function appt_vars(a appointments) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'name', p.name, 'mobile', p.mobile, 'patient_code', p.code,
+    'date', to_char(a.starts_at at time zone 'Asia/Kolkata', 'DD-Mon-YYYY'),
+    'time', to_char(a.starts_at at time zone 'Asia/Kolkata', 'HH12:MI AM'),
+    'branch', b.name, 'map', coalesce(b.map_link, ''), 'doctor', coalesce(d.name, ''), 'clinic', c.name)
+  from patients p, branches b, clinics c left join doctors d on d.id = a.doctor_id
+  where p.id = a.patient_id and b.id = a.branch_id and c.id = a.clinic_id;
+$$;
+
+-- new appointment -> confirmation message (and cancel pending reminders when cancelled)
+create or replace function after_appointment() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare s jsonb; v jsonb;
+begin
+  select settings into s from clinics where id = new.clinic_id;
+  if tg_op = 'INSERT' and coalesce((s->>'appt_confirm')::boolean, true) and new.starts_at > now() then
+    v := appt_vars(new);
+    perform queue_msg(new.clinic_id, 'appt_confirm', v->>'mobile', v->>'name', v, now(), 'appointment', new.id, 'AC|' || new.id);
+  end if;
+  if tg_op = 'UPDATE' then
+    if new.status in ('cancelled','done','no_show') or new.starts_at <> old.starts_at then
+      update message_queue set status = 'cancelled'
+      where ref_type = 'appointment' and ref_id = new.id and status = 'queued' and template_key in ('appt_1day','appt_2hr');
+    end if;
+    if new.starts_at <> old.starts_at then
+      delete from message_queue where ref_type = 'appointment' and ref_id = new.id and status = 'cancelled' and template_key in ('appt_1day','appt_2hr');
+    end if;
+    if new.status = 'no_show' and old.status <> 'no_show' then
+      v := appt_vars(new);
+      perform queue_msg(new.clinic_id, 'appt_missed', v->>'mobile', v->>'name', v, now(), 'appointment', new.id, 'AM|' || new.id);
+    end if;
+    -- a lead whose patient came becomes "visited"
+    if new.status = 'done' and old.status <> 'done' then
+      update leads set stage = 'visited', last_activity_at = now() where patient_id = new.patient_id and stage <> 'visited';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_after_appt on appointments;
+create trigger trg_after_appt after insert or update on appointments for each row execute function after_appointment();
+
+-- =====================================================================
+-- 11. Reminder engine (pg_cron runs this every 5 minutes, see cron.sql)
+-- =====================================================================
+create or replace function queue_due_reminders() returns int
+language plpgsql security definer set search_path = public as $$
+declare n int := 0; r record; a appointments%rowtype; s jsonb; v jsonb; send_at timestamptz;
+begin
+  -- appointments: 1 day before at the clinic's send hour, and 2 hours before
+  for a in
+    select ap.* from appointments ap join clinics cl on cl.id = ap.clinic_id
+    where cl.active and ap.status in ('booked','arrived') and ap.starts_at > now() and ap.starts_at < now() + interval '2 days'
+  loop
+    select settings into s from clinics where id = a.clinic_id;
+    v := appt_vars(a);
+    if coalesce((s->>'remind_day_before')::boolean, true) then
+      send_at := (((a.starts_at at time zone 'Asia/Kolkata')::date - 1) + make_time(coalesce((s->>'send_hour')::int, 10), 0, 0)) at time zone 'Asia/Kolkata';
+      -- no "kal" message for an appointment that is already today
+      if send_at < a.starts_at - interval '3 hours' and now() >= send_at
+         and (a.starts_at at time zone 'Asia/Kolkata')::date > (now() at time zone 'Asia/Kolkata')::date then
+        perform queue_msg(a.clinic_id, 'appt_1day', v->>'mobile', v->>'name', v, now(), 'appointment', a.id, 'A1|' || a.id || '|' || a.starts_at);
+        n := n + 1;
+      end if;
+    end if;
+    if coalesce((s->>'remind_2hr')::boolean, true) and now() >= a.starts_at - interval '2 hours' then
+      perform queue_msg(a.clinic_id, 'appt_2hr', v->>'mobile', v->>'name', v, now(), 'appointment', a.id, 'A2|' || a.id || '|' || a.starts_at);
+      n := n + 1;
+    end if;
+  end loop;
+
+  -- follow-ups: 1 day before at the send hour
+  for r in
+    select f.*, cl.settings as s, cl.name as clinic_name, p.name as pname, p.mobile as pmobile, b.name as bname, b.map_link, d.name as dname
+    from followups f join clinics cl on cl.id = f.clinic_id join patients p on p.id = f.patient_id
+    left join branches b on b.id = f.branch_id left join doctors d on d.id = f.doctor_id
+    where cl.active and f.status = 'pending' and f.due_date = (now() at time zone 'Asia/Kolkata')::date + 1
+      and coalesce((cl.settings->>'followup_reminder')::boolean, true)
+      and (now() at time zone 'Asia/Kolkata')::time >= make_time(coalesce((cl.settings->>'send_hour')::int, 10), 0, 0)
+  loop
+    v := jsonb_build_object('name', r.pname, 'mobile', r.pmobile, 'date', to_char(r.due_date, 'DD-Mon-YYYY'),
+      'time', coalesce(to_char(r.due_time, 'HH12:MI AM'), ''), 'branch', coalesce(r.bname, ''), 'map', coalesce(r.map_link, ''),
+      'doctor', coalesce(r.dname, ''), 'clinic', r.clinic_name, 'every', coalesce(r.every_days::text, ''));
+    perform queue_msg(r.clinic_id, 'followup_1day', r.pmobile, r.pname, v, now(), 'followup', r.id, 'F1|' || r.id || '|' || r.due_date);
+    n := n + 1;
+  end loop;
+
+  -- messages stuck in "sending" for 15 minutes go back to the queue
+  update message_queue set status = 'queued', picked_at = null where status = 'sending' and picked_at < now() - interval '15 minutes';
+  return n;
+end $$;
+
+-- follow-up done: repeating ones get the next date automatically
+create or replace function complete_followup(p_id uuid, p_status text default 'done')
+returns uuid language plpgsql security invoker set search_path = public as $$
+declare f followups%rowtype; nid uuid;
+begin
+  select * into f from followups where id = p_id;
+  if f.id is null then raise exception 'Follow-up nahi mila'; end if;
+  update followups set status = p_status, done_at = now() where id = p_id;
+  if p_status in ('done','skipped') and f.every_days is not null and f.every_days > 0 then
+    insert into followups(clinic_id, patient_id, branch_id, doctor_id, due_date, due_time, every_days, note)
+    values (f.clinic_id, f.patient_id, f.branch_id, f.doctor_id,
+            greatest(f.due_date, (now() at time zone 'Asia/Kolkata')::date) + f.every_days, f.due_time, f.every_days, f.note)
+    returning id into nid;
+  end if;
+  return nid;
+end $$;
+
+-- =====================================================================
+-- 12. Leads: calls from tracked numbers (MacroDroid / IVR) and lead forms
+--     Called WITHOUT login using the clinic's webhook key.
+-- =====================================================================
+create or replace function upsert_lead_(cid uuid, p_mobile text, p_name text, p_source text, p_campaign text,
+                                        p_branch uuid, p_tn uuid, p_kind text, p_detail text, p_template text)
+returns text language plpgsql security definer set search_path = public as $$
+declare mob text := norm_mobile(p_mobile); l leads%rowtype; pid uuid; cl clinics%rowtype; br branches%rowtype; v jsonb; isnew boolean := false;
+begin
+  if length(mob) <> 10 then return 'SKIP: number sahi nahi (' || coalesce(p_mobile, '') || ')'; end if;
+  select * into cl from clinics where id = cid;
+  select * into l from leads where clinic_id = cid and mobile = mob order by created_at desc limit 1;
+  select id into pid from patients where clinic_id = cid and mobile = mob order by created_at limit 1;
+  if l.id is null then
+    insert into leads(clinic_id, branch_id, name, mobile, source, campaign, tracked_number_id, patient_id)
+    values (cid, p_branch, nullif(p_name, ''), mob, coalesce(nullif(p_source, ''), 'other'), nullif(p_campaign, ''), p_tn, pid)
+    returning * into l;
+    isnew := true;
+  else
+    update leads set contacts = contacts + 1, last_activity_at = now(),
+      name = coalesce(leads.name, nullif(p_name, '')), patient_id = coalesce(leads.patient_id, pid),
+      stage = case when leads.stage = 'lost' then 'new' else leads.stage end
+    where id = l.id returning * into l;
+  end if;
+  insert into lead_events(clinic_id, lead_id, kind, detail) values (cid, l.id, p_kind, p_detail);
+  select * into br from branches where id = coalesce(l.branch_id, p_branch);
+  v := jsonb_build_object('name', coalesce(l.name, ''), 'mobile', mob, 'clinic', cl.name, 'branch', coalesce(br.name, ''), 'map', coalesce(br.map_link, ''), 'source', l.source);
+  -- one welcome per number per 24 hours
+  if coalesce((cl.settings->>'lead_welcome')::boolean, true)
+     and not exists (select 1 from message_queue where clinic_id = cid and to_mobile = mob and template_key = coalesce(p_template, 'lead_welcome')
+                     and created_at > now() - interval '24 hours') then
+    perform queue_msg(cid, coalesce(p_template, 'lead_welcome'), mob, l.name, v, now(), 'lead', l.id, 'LW|' || mob || '|' || to_char(now(), 'YYYYMMDDHH24MI'));
+  end if;
+  return case when isnew then 'OK: nayi lead ' else 'OK: purani lead ' end || mob;
+end $$;
+
+-- MacroDroid / IVR:  rpc/track_call  { "p_key": "...", "p_called": "98xxxxxx01", "p_caller": "98xxxxxx99", "p_kind": "call" }
+create or replace function track_call(p_key text, p_caller text, p_called text default null, p_kind text default 'call')
+returns text language plpgsql security definer set search_path = public as $$
+declare cid uuid; tn tracked_numbers%rowtype;
+begin
+  select id into cid from clinics where webhook_key = p_key and active;
+  if cid is null then return 'ERROR: wrong key'; end if;
+  select * into tn from tracked_numbers where clinic_id = cid and active and number = norm_mobile(p_called) limit 1;
+  if tn.id is null then  -- only one tracked number: use it even if the phone did not send the called number
+    select * into tn from tracked_numbers where clinic_id = cid and active and (select count(*) from tracked_numbers where clinic_id = cid and active) = 1 limit 1;
+  end if;
+  return upsert_lead_(cid, p_caller, null, coalesce(tn.source, 'call'), tn.label, tn.branch_id, tn.id,
+                      case when p_kind ilike 'miss%' then 'missed_call' else 'call' end,
+                      'Call on ' || coalesce(tn.label, norm_mobile(p_called), 'number'), coalesce(tn.template_key, 'lead_welcome'));
+end $$;
+
+-- Lead forms (Facebook / Instagram / Google via Make, Pabbly or a webhook):  rpc/capture_lead
+create or replace function capture_lead(p_key text, p_mobile text, p_name text default null, p_source text default 'other',
+                                        p_campaign text default null, p_branch text default null)
+returns text language plpgsql security definer set search_path = public as $$
+declare cid uuid; bid uuid;
+begin
+  select id into cid from clinics where webhook_key = p_key and active;
+  if cid is null then return 'ERROR: wrong key'; end if;
+  select id into bid from branches where clinic_id = cid and p_branch is not null and name ilike '%' || p_branch || '%' limit 1;
+  return upsert_lead_(cid, p_mobile, p_name, lower(coalesce(p_source, 'other')), p_campaign, bid, null, 'form',
+                      'Form: ' || coalesce(p_campaign, p_source, ''), 'lead_welcome');
+end $$;
+
+-- =====================================================================
+-- 13. Sheet bridge (Getgabs reads a Google Sheet): the Apps Script pulls
+--     due messages and confirms them. Uses the clinic bridge_key.
+-- =====================================================================
+create or replace function bridge_pull(p_key text, p_limit int default 50)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare cid uuid; out jsonb;
+begin
+  select id into cid from clinics where bridge_key = p_key and active;
+  if cid is null then raise exception 'wrong key'; end if;
+  with picked as (
+    update message_queue m set status = 'sending', picked_at = now()
+    where m.id in (select id from message_queue where clinic_id = cid and status = 'queued' and send_after <= now()
+                   order by send_after limit greatest(1, least(p_limit, 200)) for update skip locked)
+    returning m.*
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'template', p.template_key, 'tab', t.sheet_tab, 'mobile', p.to_mobile,
+           'name', p.to_name, 'vars', p.vars, 'created', p.created_at) order by p.send_after), '[]'::jsonb)
+  into out from picked p left join templates t on t.clinic_id = p.clinic_id and t.key = p.template_key;
+  return out;
+end $$;
+
+create or replace function bridge_ack(p_key text, p_ids uuid[], p_error text default null)
+returns int language plpgsql security definer set search_path = public as $$
+declare cid uuid; n int;
+begin
+  select id into cid from clinics where bridge_key = p_key;
+  if cid is null then raise exception 'wrong key'; end if;
+  update message_queue set status = case when p_error is null then 'sent' else 'failed' end,
+         sent_at = case when p_error is null then now() end, error = p_error
+  where clinic_id = cid and id = any(p_ids) and status = 'sending';
+  get diagnostics n = row_count;
+  if p_error is null then
+    update leads set stage = 'contacted' where clinic_id = cid and stage = 'new'
+      and id in (select ref_id from message_queue where id = any(p_ids) and ref_type = 'lead');
+  end if;
+  return n;
+end $$;
+
+-- =====================================================================
+-- 14. Permissions for the API
+-- =====================================================================
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+revoke all on function track_call(text, text, text, text) from public;
+revoke all on function capture_lead(text, text, text, text, text, text) from public;
+revoke all on function bridge_pull(text, int) from public;
+revoke all on function bridge_ack(text, uuid[], text) from public;
+grant execute on function track_call(text, text, text, text) to anon, authenticated;
+grant execute on function capture_lead(text, text, text, text, text, text) to anon, authenticated;
+grant execute on function bridge_pull(text, int) to anon, authenticated;
+grant execute on function bridge_ack(text, uuid[], text) to anon, authenticated;
+revoke all on function queue_due_reminders() from public, anon, authenticated;
+revoke all on function upsert_lead_(uuid, text, text, text, text, uuid, uuid, text, text, text) from public, anon, authenticated;
+revoke all on function queue_msg(uuid, text, text, text, jsonb, timestamptz, text, uuid, text) from public, anon, authenticated;
+grant execute on function create_my_clinic(text, text, text, jsonb, text) to authenticated;
+grant execute on function invite_staff(text, text, text, uuid) to authenticated;
+grant execute on function complete_followup(uuid, text) to authenticated;
+revoke all on function seed_templates(uuid) from public, anon, authenticated;
