@@ -81,12 +81,14 @@
 
   /* ---------------------------- shell ---------------------------- */
   var NAV = [
+    ['admin', 'Zeta Admin (Clients)', 'shield'],
     ['dashboard', 'Dashboard', 'home'], ['leads', 'Leads CRM', 'leads'], ['patients', 'Patients', 'users'], ['appointments', 'Appointments', 'cal'],
-    ['followups', 'Follow-ups', 'repeat'], ['messages', 'WhatsApp', 'msg'], ['settings', 'Settings', 'gear'], ['admin', 'Zeta Admin', 'shield']
+    ['followups', 'Follow-ups', 'repeat'], ['messages', 'WhatsApp', 'msg'], ['settings', 'Settings', 'gear']
   ];
-  var TITLES = { dashboard: 'Dashboard', leads: 'Leads CRM', patients: 'Patients', appointments: 'Appointments', followups: 'Follow-ups', messages: 'WhatsApp Messages', settings: 'Settings', admin: 'Zeta Admin' };
+  var TITLES = { admin: 'Zeta Admin', dashboard: 'Dashboard', leads: 'Leads CRM', patients: 'Patients', appointments: 'Appointments', followups: 'Follow-ups', messages: 'WhatsApp Messages', settings: 'Settings', admin: 'Zeta Admin' };
   function navAllowed(r) {
     if (r === 'admin') return isSuper();
+    if (!S.clinic || !S.clinic.id) return false;
     if (r === 'settings') return canSettings();
     if (role() === 'telecaller') return ['dashboard', 'leads', 'followups', 'messages'].indexOf(r) > -1;
     return true;
@@ -96,20 +98,25 @@
     var nav = NAV.filter(function (n) { return navAllowed(n[0]); });
     document.body.innerHTML =
       (DB.demo ? '<div class="demo">Demo mode: sample data. Supabase connect hone par asli data dikhega.</div>' : '') +
+      (isSuper() && S.viewing ? '<div class="demo" style="background:#eef3ff;color:#1d4ed8;border-color:#d6e0ff">Aap <b>' + esc(S.clinic.name) + '</b> ka CRM dekh rahe ho (Super Admin). <a href="javascript:void 0" id="backAdmin">Apne clinic par wapas</a></div>' : '') +
       '<div class="app"><aside class="side"><div class="logo"><div class="mk">Z</div><div><b>' + esc(S.clinic.name) + '</b><small>' + esc(CFG.APP_NAME || 'Zeta Clinic CRM') + '</small></div></div><nav>' +
-      nav.map(function (n) { return '<a href="#/' + n[0] + '" data-r="' + n[0] + '">' + ic(n[2]) + esc(n[1]) + '</a>'; }).join('') +
+      nav.map(function (n) {
+        var sec = isSuper() && n[0] === 'admin' ? '<div class="sec">Zeta Super Admin</div>' : isSuper() && n[0] === 'dashboard' ? '<div class="sec">' + esc(S.clinic.id ? S.clinic.name : 'Clinic CRM') + '</div>' : '';
+        return sec + '<a href="#/' + n[0] + '" data-r="' + n[0] + '">' + ic(n[2]) + esc(n[1]) + '</a>';
+      }).join('') +
       '</nav><div class="me"><b>' + esc(S.profile.full_name || S.me.user.email) + '</b><span class="muted">' + esc(roleName(role())) + '</span><br><button id="logout">Logout</button></div></aside>' +
       '<div class="main"><header class="top"><div style="flex:1;min-width:0"><h1 id="title"></h1><div class="sub" id="subtitle"></div></div>' +
       '<select class="inp" id="branchSel" style="width:auto;max-width:210px">' + branchOpts(S.branch, true) + '</select>' +
       '<button class="btn pri addbtn" id="topAdd">' + ic('plus') + '<span>Naya</span></button></header>' +
       '<main class="content" id="view"></main></div></div>' +
-      '<nav class="bnav">' + [['dashboard', 'Home', 'home'], ['leads', 'Leads', 'leads'], ['patients', 'Patients', 'users'], ['appointments', 'Appts', 'cal'], ['more', 'More', 'more']]
+      '<nav class="bnav">' + (isSuper() ? [['admin', 'Admin', 'shield']] : []).concat([['dashboard', 'Home', 'home'], ['leads', 'Leads', 'leads'], ['patients', 'Patients', 'users'], ['appointments', 'Appts', 'cal'], ['more', 'More', 'more']]).filter(function (n, i, a) { return !(isSuper() && n[0] === 'appointments'); })
         .filter(function (n) { return n[0] === 'more' || navAllowed(n[0]); })
         .map(function (n) { return '<a href="' + (n[0] === 'more' ? 'javascript:void 0' : '#/' + n[0]) + '" data-r="' + n[0] + '">' + ic(n[2]) + '<span>' + n[1] + '</span></a>'; }).join('') + '</nav>' +
       '<button class="fab" id="fab" aria-label="Naya">' + ic('plus') + '</button>' +
       '<div class="ov" id="ov"></div><div class="drawer" id="drawer"><div class="dh"><h2 id="dTitle"></h2><button class="iconbtn" id="dClose">' + ic('x') + '</button></div><div class="db" id="dBody"></div><div class="df" id="dFoot"></div></div>' +
       '<div class="toast" id="toast"></div>';
-    $('#logout').onclick = function () { DB.signOut().then(function () { location.hash = ''; location.reload(); }); };
+    $('#logout').onclick = function () { try { localStorage.removeItem('zeta_view_clinic'); } catch (e) {} DB.signOut().then(function () { location.hash = ''; location.reload(); }); };
+    var ba = $('#backAdmin'); if (ba) ba.onclick = function () { try { localStorage.removeItem('zeta_view_clinic'); } catch (e) {} location.hash = '#/admin'; location.reload(); };
     $('#branchSel').onchange = function (e) { S.branch = e.target.value; try { localStorage.setItem('zeta_branch', S.branch); } catch (x) {} render(); };
     $('#topAdd').onclick = $('#fab').onclick = quickAdd;
     $('#dClose').onclick = closeDrawer; $('#ov').onclick = closeDrawer;
@@ -204,15 +211,16 @@
   function route() {
     closeDrawer();
     var h = (location.hash || '').replace(/^#\/?/, '').split('/');
-    S.route = NAV.some(function (n) { return n[0] === h[0]; }) && navAllowed(h[0]) ? h[0] : 'dashboard';
+    S.route = NAV.some(function (n) { return n[0] === h[0]; }) && navAllowed(h[0]) ? h[0] : (isSuper() ? 'admin' : 'dashboard');
     S.routeArg = h[1] || '';
     render();
   }
   function render() {
     $$('.side nav a, .bnav a').forEach(function (a) { a.classList.toggle('on', a.dataset.r === S.route); });
     $('#title').textContent = TITLES[S.route];
-    $('#subtitle').textContent = S.branch === 'all' ? S.clinic.name + ' • saari branches' : bName(S.branch);
+    $('#subtitle').textContent = S.route === 'admin' ? 'Saare clients • plan • licence' : (S.branch === 'all' ? S.clinic.name + ' • saari branches' : bName(S.branch));
     $('#topAdd').style.display = ['messages', 'settings', 'admin'].indexOf(S.route) > -1 ? 'none' : '';
+    $('#branchSel').style.display = S.route === 'admin' || !S.clinic.id ? 'none' : '';
     $('#fab').style.display = $('#topAdd').style.display;
     $('#view').innerHTML = '<div class="loader"><div class="spin"></div></div>';
     var fn = { dashboard: viewDashboard, leads: viewLeads, patients: viewPatients, appointments: viewAppointments, followups: viewFollowups, messages: viewMessages, settings: viewSettings, admin: viewAdmin }[S.route];
@@ -910,20 +918,81 @@
      ZETA ADMIN (super admin only)
      ===================================================================== */
   function viewAdmin() {
-    return DB.sel('clinics', { order: ['created_at', false] }).then(function (C) {
-      $('#view').innerHTML = '<div class="grid g4">' + kpi('Clients', C.length) + kpi('Active', C.filter(function (c) { return c.active; }).length, '', 'var(--green)') + kpi('Band', C.filter(function (c) { return !c.active; }).length, '', 'var(--red)') + kpi('Pro / upar', C.filter(function (c) { return c.plan !== 'starter'; }).length, '', 'var(--violet)') + '</div><div class="sp"></div>' +
-        '<div class="card"><div class="hd"><h3>Saare clinics</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>Clinic</th><th>Plan</th><th>Licence till</th><th>Active</th></tr></thead><tbody>' +
-        C.map(function (c) {
-          return '<tr data-c="' + c.id + '"><td><b>' + esc(c.name) + '</b><br><span class="muted">' + esc([c.city, c.phone, 'Since ' + fmtDate(c.created_at)].filter(Boolean).join(' • ')) + '</span></td>' +
+    var since = dayStart(addDays(today(), -29));
+    return Promise.all([
+      DB.sel('clinics', { order: ['created_at', false], limit: 2000 }),
+      DB.sel('profiles', { limit: 5000 }),
+      DB.sel('invites', { limit: 5000 }),
+      DB.sel('branches', { limit: 5000 }),
+      DB.sel('leads', { gte: { created_at: since }, limit: 20000 }),
+      DB.sel('patients', { gte: { created_at: since }, limit: 20000 }),
+      DB.sel('message_queue', { gte: { created_at: since }, eq: { status: 'sent' }, limit: 50000 })
+    ]).then(function (r) {
+      var C = r[0], P = r[1], INV = r[2], BR = r[3], L = r[4], PT = r[5], MQ = r[6], t = today();
+      function cnt(list, cid) { return list.filter(function (x) { return x.clinic_id === cid; }).length; }
+      var soon = C.filter(function (c) { return c.licence_until && c.licence_until >= t && c.licence_until <= addDays(t, 7); });
+      var q = (S.sub.aq || '').toLowerCase();
+      var rows = C.filter(function (c) {
+        var owner = P.filter(function (p) { return p.clinic_id === c.id && (p.role === 'owner' || p.role === 'superadmin'); })[0] || INV.filter(function (i) { return i.clinic_id === c.id && i.role === 'owner'; })[0];
+        c._owner = owner; if (!q) return true;
+        return [c.name, c.city, c.phone, owner && owner.email].join(' ').toLowerCase().indexOf(q) > -1;
+      });
+      $('#view').innerHTML = '<div class="grid g4">' + kpi('Total clients', C.length, 'Saare clinics') + kpi('Active', C.filter(function (c) { return c.active; }).length, C.filter(function (c) { return !c.active; }).length + ' band', 'var(--green)') +
+        kpi('Licence khatam hone wale', soon.length, 'Agle 7 din mein', 'var(--amber)') + kpi('Leads (30 din)', L.length, PT.length + ' naye patients • ' + MQ.length + ' WhatsApp', 'var(--violet)') + '</div><div class="sp"></div>' +
+        '<div class="toolbar"><div class="search grow">' + ic('search') + '<input class="inp" id="aq" placeholder="Clinic, city ya owner email" value="' + esc(S.sub.aq || '') + '"></div><button class="btn pri" id="aNew">' + ic('plus') + 'Naya client</button></div>' +
+        '<div class="card"><div class="hd"><h3>Clients (' + rows.length + ')</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>Clinic</th><th>Owner</th><th>Usage (30 din)</th><th>Plan</th><th>Licence till</th><th>Active</th><th></th></tr></thead><tbody>' +
+        (rows.length ? rows.map(function (c) {
+          var o = c._owner, users = cnt(P, c.id), pend = cnt(INV, c.id), exp = c.licence_until && c.licence_until < t;
+          return '<tr data-c="' + c.id + '"><td><b>' + esc(c.name) + '</b>' + (c.id === (S.me.profile || {}).clinic_id ? ' ' + pill('Aapka', 'teal') : '') + '<br><span class="muted">' + esc([c.city, c.phone, cnt(BR, c.id) + ' branch', 'Since ' + fmtDate(c.created_at)].filter(Boolean).join(' • ')) + '</span></td>' +
+            '<td>' + (o ? esc(o.full_name || '') + '<br><span class="muted">' + esc(o.email || '') + (o.user_id ? '' : ' • signup baaki') + '</span>' : '<span class="muted">—</span>') + '<br><span class="muted">' + users + ' users' + (pend ? ', ' + pend + ' invite' : '') + '</span></td>' +
+            '<td>' + cnt(L, c.id) + ' leads<br><span class="muted">' + cnt(PT, c.id) + ' patients • ' + cnt(MQ, c.id) + ' WhatsApp</span></td>' +
             '<td><select class="inp" data-k="plan" style="width:auto">' + ['starter', 'pro', 'advanced', 'hospital'].map(function (p) { return '<option' + (p === c.plan ? ' selected' : '') + '>' + p + '</option>'; }).join('') + '</select></td>' +
-            '<td><input type="date" class="inp" data-k="licence_until" value="' + esc(c.licence_until || '') + '" style="width:auto"></td><td><label class="sw"><input type="checkbox" data-k="active"' + (c.active ? ' checked' : '') + '><span></span></label></td></tr>';
-        }).join('') + '</tbody></table></div></div><p class="muted">Kisi clinic ko band karte hi uske saare users ka access ruk jata hai. Licence date nikal jaye to bhi access band.</p>';
+            '<td><input type="date" class="inp" data-k="licence_until" value="' + esc(c.licence_until || '') + '" style="width:auto">' + (exp ? '<br>' + pill('Khatam', 'red') : '') + '</td>' +
+            '<td><label class="sw"><input type="checkbox" data-k="active"' + (c.active ? ' checked' : '') + '><span></span></label></td>' +
+            '<td><button class="btn sm" data-open="' + c.id + '">CRM kholo</button></td></tr>';
+        }).join('') : '<tr><td colspan="7" class="empty">Koi client nahi</td></tr>') + '</tbody></table></div></div>' +
+        '<p class="muted">Switch OFF karte hi ya licence date nikalte hi us clinic ke saare users ka login band. "CRM kholo" se aap kisi bhi client ka CRM dekh / sambhaal sakte ho.</p>';
+      $('#aq').oninput = debounce(function (e) { S.sub.aq = e.target.value; viewAdmin(); }, 350);
+      $('#aNew').onclick = adminNewClient;
       $$('tr[data-c] [data-k]').forEach(function (el) {
         el.onchange = function () {
           var id = el.closest('tr').dataset.c, k = el.dataset.k, p = {}; p[k] = el.type === 'checkbox' ? el.checked : (el.value || null);
           DB.upd('clinics', id, p).then(function () { toast('Save ✓'); }).catch(function (e) { toast(errMsg(e), true); });
         };
       });
+      $$('[data-open]').forEach(function (b) {
+        b.onclick = function () {
+          var id = b.dataset.open, own = (S.me.profile || {}).clinic_id;
+          try { if (id === own) localStorage.removeItem('zeta_view_clinic'); else localStorage.setItem('zeta_view_clinic', id); } catch (e) {}
+          location.hash = '#/dashboard'; location.reload();
+        };
+      });
+    });
+  }
+  function adminNewClient() {
+    var fields = [
+      { k: 'name', l: 'Clinic ka naam', t: 'text', req: true, ph: 'Jaise: Mishra Dental Clinic' },
+      { k: 'phone', l: 'Clinic phone', t: 'tel' },
+      { k: 'city', l: 'City', t: 'text' },
+      { k: 'plan', l: 'Plan', t: 'chips', req: true, opts: [['starter', 'Starter'], ['pro', 'Pro'], ['advanced', 'Advanced'], ['hospital', 'Hospital']], def: 'starter' },
+      { k: 'licence', l: 'Licence kab tak (khaali = hamesha)', t: 'date' },
+      { k: 'owner_name', l: 'Owner / doctor ka naam', t: 'text', req: true },
+      { k: 'owner_email', l: 'Owner ka email (isi se wo login karega)', t: 'email', req: true },
+      { k: 'b1', l: 'Branch 1 ka naam', t: 'text', req: true, ph: 'Jaise: Bhopal - MP Nagar' }, { k: 'm1', l: 'Branch 1 Google Maps link', t: 'text' },
+      { k: 'b2', l: 'Branch 2 (optional)', t: 'text' }, { k: 'm2', l: 'Branch 2 Maps link', t: 'text' },
+      { k: 'b3', l: 'Branch 3 (optional)', t: 'text' }, { k: 'm3', l: 'Branch 3 Maps link', t: 'text' }
+    ];
+    formDrawer('Naya client add karo', fields, null, function (v) {
+      var br = [[v.b1, v.m1], [v.b2, v.m2], [v.b3, v.m3]].filter(function (x) { return x[0]; }).map(function (x) { return { name: x[0], map_link: x[1] || null }; });
+      return DB.rpc('admin_create_clinic', { p_name: v.name, p_phone: v.phone || null, p_city: v.city || null, p_plan: v.plan, p_owner_email: v.owner_email, p_owner_name: v.owner_name, p_branches: br, p_doctor: v.owner_name })
+        .then(function (cid) { return v.licence ? DB.upd('clinics', cid, { licence_until: v.licence }) : null; })
+        .then(function () {
+          viewAdmin();
+          openDrawer('Client ban gaya ✓', '<div class="info">Ab <b>' + esc(v.owner_name) + '</b> ko app ka link bhejo. Wo <b>' + esc(v.owner_email) + '</b> se "Account banao" karenge to seedha apne clinic mein pahunch jayenge.</div>' +
+            '<div class="sp"></div>' + codeBox('Namaste ' + v.owner_name + ' ji, aapka Zeta Clinic CRM ready hai.\nLink: ' + location.origin + location.pathname + '\n"Account banao" par click karke isi email se account banayein: ' + v.owner_email), '');
+          bindCopy();
+          return false;
+        });
     });
   }
 
@@ -983,17 +1052,19 @@
       if (!s) return authView('login');
       return DB.me().then(function (m) {
         if (!m) return authView('login');
-        S.me = m; S.profile = m.profile || { role: 'owner' }; S.clinic = m.clinic;
+        S.me = m; S.profile = m.profile || { role: 'owner' }; S.clinic = m.clinic; S.viewing = null;
         if (!S.clinic) {
           if (S.profile.role === 'superadmin') { S.clinic = { id: null, name: 'Zeta Admin', settings: {} }; }
           else return onboarding();
         }
         var exp = S.clinic.licence_until && S.clinic.licence_until < today();
         if (S.clinic.id && (S.clinic.active === false || exp) && !isSuper()) return blocked(exp ? 'Aapka licence ' + fmtDate(S.clinic.licence_until) + ' ko khatam ho gaya. Zeta AI Automations se sampark karein.' : 'Aapka account abhi band hai. Zeta AI Automations se sampark karein.');
-        return (S.clinic.id ? reloadRefs() : Promise.resolve()).then(function () {
+        var vid = null; try { vid = localStorage.getItem('zeta_view_clinic'); } catch (e) {}
+        var pre = isSuper() && vid && vid !== S.clinic.id ? DB.sel('clinics', { eq: { id: vid } }).then(function (r) { if (r[0]) { S.clinic = r[0]; S.viewing = r[0].id; } }) : Promise.resolve();
+        return pre.then(function () { return S.clinic.id ? reloadRefs() : null; }).then(function () {
           if (S.branch !== 'all' && !by(S.branches, S.branch)) S.branch = 'all';
           shell();
-          if (!S.clinic.id) location.hash = '#/admin';
+          if (isSuper() && !location.hash) location.hash = S.viewing ? '#/dashboard' : '#/admin';
           window.onhashchange = route; route();
         });
       });

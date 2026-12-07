@@ -196,7 +196,13 @@
       },
       capture_lead: function (a) { return upsertLead(a.p_mobile, a.p_name, (a.p_source || 'other').toLowerCase(), a.p_campaign, null, null, 'form', 'Form: ' + (a.p_campaign || a.p_source)); },
       invite_staff: function (a) { add('invites', { clinic_id: S.clinics[0].id, email: a.p_email, full_name: a.p_name, role: a.p_role, branch_id: a.p_branch }); return null; },
-      create_my_clinic: function () { return S.clinics[0].id; }
+      create_my_clinic: function () { return S.clinics[0].id; },
+      admin_create_clinic: function (a) {
+        var c = add('clinics', { name: a.p_name, phone: a.p_phone, city: a.p_city, plan: a.p_plan || 'starter', active: true, licence_until: null, settings: {}, webhook_key: uid(), bridge_key: uid() });
+        (a.p_branches || []).forEach(function (b, i) { add('branches', { clinic_id: c.id, name: b.name, map_link: b.map_link, active: true, sort: i + 1 }); });
+        add('invites', { clinic_id: c.id, email: a.p_owner_email, full_name: a.p_owner_name, role: 'owner' });
+        return c.id;
+      }
     };
     function P(fn) { return new Promise(function (res, rej) { setTimeout(function () { try { res(fn()); } catch (e) { rej(e); } }, 90); }); }
     return {
