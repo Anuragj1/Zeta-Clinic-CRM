@@ -1333,7 +1333,9 @@
       var n = 0;
       (function poll() {
         DB.rpc('wa_fetch_result', { p_req: rid }).then(function (x) {
-          if (!x.done) { if (++n > 20) { done(); toast('Getgabs se 40 sec mein jawab nahi aaya', true); return; } setTimeout(poll, 2000); return; }
+          if (x.next) { rid = x.next; btn.textContent = 'Templates aa rahe hain…'; }
+          if (!x.done) { if (++n > 25) { done(); toast('Getgabs se 50 sec mein jawab nahi aaya', true); return; } setTimeout(poll, 2000); return; }
+          if (x.stage === 'token' && x.error) { done(); after(null, { status: x.status, content: 'Session token nahi mila (API key sahi hai?):\n' + (x.content || '') }); return; }
           var list = x.status >= 200 && x.status < 300 ? waParseTemplates(x.content) : null;
           if (!list) { done(); after(null, x); return; }
           DB.rpc('wa_config_save', { p: { remote_templates: list } }).then(function () { done(); toast(list.length + ' templates Getgabs se aa gaye ✓'); after(list, x); }).catch(function (e) { done(); toast(errMsg(e), true); });
@@ -1457,7 +1459,7 @@
         '<label class="lbl mt">Extra headers (JSON)</label><input class="inp mono" id="gHdr" value="' + esc(JSON.stringify(cfg.headers || {})) + '"' + (ro ? ' disabled' : '') + '></details>' +
         '<button class="btn pri mt" id="gSave"' + (ro ? ' disabled' : '') + '>Save</button>') +
       step(2, 'Getgabs ke templates yahan laao', '<p>Neeche button dabao — Getgabs mein jo bhi templates bane hain (flows wale bhi) sab yahan aa jayenge. Phir har CRM message ke liye apna Getgabs template chuno.</p>' +
-        '<div class="frow"><div class="fld"><label>Templates list URL</label><input class="inp" id="gTplUrl" value="' + esc(cfg.tpl_url || '') + '" placeholder="https://app.getgabs.com/…"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs Postman docs › <b>Template Management</b> › templates list / get templates wala URL</div></div>' +
+        '<div class="frow"><div class="fld"><label>Templates list URL</label><input class="inp" id="gTplUrl" value="' + esc(cfg.tpl_url || '') + '" placeholder="https://app.getgabs.com/…"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs docs › <b>Template Management</b> › templates ki list wala URL. Session token (Bearer) CRM khud API key se le leta hai.</div></div>' +
         '<div class="fld"><label>Method</label><select class="inp" id="gTplM"' + (ro ? ' disabled' : '') + '><option' + (cfg.tpl_method !== 'POST' ? ' selected' : '') + '>GET</option><option' + (cfg.tpl_method === 'POST' ? ' selected' : '') + '>POST</option></select><div class="hint">Docs mein jo likha ho</div></div></div>' +
         '<button class="btn pri" id="gFetch"' + (ro ? ' disabled' : '') + '>' + ic('download') + 'Getgabs se templates laao</button>' + (cfg.remote_at ? ' <span class="muted">Aakhri baar: ' + esc(ago(cfg.remote_at)) + ' • ' + (cfg.remote_templates || []).length + ' templates</span>' : '') + '<div id="gFetchOut" class="mt"></div>' +
         '<div id="gMap" class="mt">' + waMapHtml(tpl, cfg.remote_templates || [], ro) + '</div>') +

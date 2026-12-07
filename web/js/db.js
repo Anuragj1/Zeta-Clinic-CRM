@@ -217,7 +217,7 @@
       wa_config_save: function (a) { var w = S.wa = S.wa || {}, p = a.p || {}; Object.keys(p).forEach(function (k) { if (k !== 'api_key' || p[k]) w[k] = p[k]; }); if (p.remote_templates) w.remote_at = now(); return RPC.wa_config_get(); },
       wa_fetch_templates: function () { var w = S.wa || {}; if (!w.api_key) throw new Error('Pehle Getgabs API key save karein'); if (!w.tpl_url) throw new Error('Pehle "Templates list URL" save karein'); S.waFetchAt = Date.now(); return 77; },
       wa_fetch_result: function () {
-        if (Date.now() - S.waFetchAt < 2500) return { done: false };
+        if (Date.now() - S.waFetchAt < 1500) return { done: false, stage: 'token' };
         var T = function (n, st, lang, cat, body, btns, hdr) { var c = [{ type: 'BODY', text: body }]; if (hdr) c.unshift({ type: 'HEADER', format: hdr }); if (btns) c.push({ type: 'BUTTONS', buttons: btns.map(function (b) { return { type: 'QUICK_REPLY', text: b }; }) }); return { name: n, status: st, language: lang, category: cat, components: c }; };
         return { done: true, status: 200, content: JSON.stringify({ status: true, data: [
           T('patidar_appointment_confirm', 'APPROVED', 'hi', 'UTILITY', 'Namaste {{1}} ji 🙏\nAapka appointment {{2}} ko {{3}} baje {{4}} mein confirm hai.\nLocation: {{5}}', ['Reschedule', 'Cancel']),

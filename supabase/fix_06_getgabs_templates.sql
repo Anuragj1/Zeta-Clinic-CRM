@@ -264,3 +264,52 @@ begin
   return jsonb_build_object('req_id', rid, 'body', replace(body::text, coalesce(c.api_key, '§'), '••••' || right(c.api_key, 4))::jsonb);
 end $$;
 grant execute on function wa_test(text, text) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Template list via Getgabs partner API: 1) getSessionToken (api_key) -> 2) list URL with Bearer token
+-- ---------------------------------------------------------------------
+alter table wa_config add column if not exists token_url text not null default 'https://app.getgabs.com/partners/getSessionToken';
+alter table wa_config add column if not exists fetch_stage text;
+
+create or replace function wa_fetch_templates() returns bigint
+language plpgsql security definer set search_path = public as $$
+declare cid uuid := wa_can_edit_(); c wa_config%rowtype; rid bigint;
+begin
+  select * into c from wa_config where clinic_id = cid;
+  if coalesce(c.api_key, '') = '' then raise exception 'Pehle Getgabs API key save karein'; end if;
+  if coalesce(c.tpl_url, '') = '' then raise exception 'Pehle "Templates list URL" save karein'; end if;
+  rid := net.http_post(url := c.token_url, body := jsonb_build_object('api_key', c.api_key),
+                       headers := '{"Content-Type":"application/json"}'::jsonb, timeout_milliseconds := 30000);
+  update wa_config set last_fetch = rid, fetch_stage = 'token' where clinic_id = cid;
+  return rid;
+end $$;
+
+create or replace function wa_fetch_result(p_req bigint) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare cid uuid := wa_can_edit_(); c wa_config%rowtype; h record; tok text; rid bigint; hdr jsonb; body text;
+begin
+  select * into c from wa_config where clinic_id = cid;
+  if c.last_fetch is distinct from p_req then raise exception 'Ye request aapki nahi hai'; end if;
+  select status_code, content::text as content, error_msg, timed_out into h from net._http_response where id = p_req;
+  if not found then return jsonb_build_object('done', false, 'stage', c.fetch_stage); end if;
+  body := coalesce(h.content, '');
+  if c.fetch_stage = 'token' then
+    tok := substring(body from '"(?:token|session_token|sessionToken|access_token|accessToken|bearer_token|bearerToken)"\s*:\s*"([^"]+)"');
+    if tok is null and body ~ '^\s*"?[A-Za-z0-9._\-]{20,}"?\s*$' then tok := trim(both '" ' from body); end if;
+    if tok is null then
+      return jsonb_build_object('done', true, 'stage', 'token', 'status', h.status_code, 'error', coalesce(h.error_msg, 'Session token nahi mila'),
+        'content', replace(left(body, 4000), coalesce(nullif(c.api_key, ''), '§§'), '••••'));
+    end if;
+    hdr := coalesce(c.headers, '{}'::jsonb) || jsonb_build_object('Content-Type', 'application/json', 'X-Requested-With', 'XMLHttpRequest', 'Authorization', 'Bearer ' || tok);
+    if c.tpl_method = 'POST' then
+      rid := net.http_post(url := c.tpl_url, body := '{}'::jsonb, headers := hdr, timeout_milliseconds := 30000);
+    else
+      rid := net.http_get(url := c.tpl_url, headers := hdr, timeout_milliseconds := 30000);
+    end if;
+    update wa_config set last_fetch = rid, fetch_stage = 'list' where clinic_id = cid;
+    return jsonb_build_object('done', false, 'stage', 'list', 'next', rid);
+  end if;
+  return jsonb_build_object('done', true, 'stage', 'list', 'status', h.status_code, 'error', h.error_msg, 'timed_out', h.timed_out,
+    'content', replace(left(body, 400000), coalesce(nullif(c.api_key, ''), '§§'), '••••'));
+end $$;
+grant execute on function wa_fetch_templates(), wa_fetch_result(bigint) to authenticated;
