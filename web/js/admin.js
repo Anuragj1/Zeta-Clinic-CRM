@@ -207,7 +207,7 @@
     $$('[data-c]').forEach(function (el) { el.onclick = function () { clientDetail(el.dataset.c); }; });
   }
 
-  function newClient() {
+  function newClient(pre) {
     var fields = [
       { k: 'name', l: 'Clinic ka naam', t: 'text', req: true, ph: 'Jaise: Mishra Dental Clinic' }, { k: 'city', l: 'City', t: 'text' }, { k: 'phone', l: 'Clinic phone', t: 'tel' },
       { k: 'plan', l: 'Plan', t: 'chips', req: true, opts: PLANS, def: 'starter' }, { k: 'fee', l: 'Monthly fee (₹)', t: 'number' },
@@ -215,7 +215,7 @@
       { k: 'owner_name', l: 'Owner / doctor ka naam', t: 'text', req: true }, { k: 'owner_email', l: 'Owner ka email (isi se login karega)', t: 'email', req: true },
       { k: 'b1', l: 'Branch 1', t: 'text', req: true }, { k: 'm1', l: 'Branch 1 Google Maps link', t: 'text' }, { k: 'b2', l: 'Branch 2 (optional)', t: 'text' }, { k: 'm2', l: 'Branch 2 Maps link', t: 'text' }, { k: 'b3', l: 'Branch 3 (optional)', t: 'text' }, { k: 'm3', l: 'Branch 3 Maps link', t: 'text' }
     ];
-    formDrawer('Naya client add karo', fields, null, function (v) {
+    formDrawer('Naya client add karo', fields, pre && pre.owner_email !== undefined ? pre : null, function (v) {
       var br = [[v.b1, v.m1], [v.b2, v.m2], [v.b3, v.m3]].filter(function (x) { return x[0]; }).map(function (x) { return { name: x[0], map_link: x[1] || null }; });
       var cid;
       return DB.rpc('admin_create_clinic', { p_name: v.name, p_phone: v.phone || null, p_city: v.city || null, p_plan: v.plan, p_owner_email: v.owner_email, p_owner_name: v.owner_name, p_branches: br, p_doctor: v.owner_name })
@@ -314,7 +314,7 @@
     var fields = [
       { k: 'email', l: 'Email', t: 'email', req: true }, { k: 'name', l: 'Naam', t: 'text', req: true },
       { k: 'role', l: 'Role', t: 'select', req: true, opts: ROLES, def: 'reception' },
-      { k: 'clinic', l: 'Clinic', t: 'select', opts: clinicOpts(), hint: 'Zeta Super Admin ke liye clinic zaroori nahi' }
+      { k: 'clinic', l: 'Kis clinic ka staff hai?', t: 'select', opts: clinicOpts().concat([['__new', '+ Naya clinic / client banao']]), hint: 'Sirf pehle se bane clinics dikhte hain. Naye client ke liye "+ Naya clinic" chuno. Zeta Super Admin ke liye clinic zaroori nahi.' }
     ];
     formDrawer(u ? 'User edit' : 'Naya user add karo', fields, u ? { email: u.email, name: u.full_name, role: u.role, clinic: u.clinic_id } : pre, function (v) {
       if (v.role !== 'superadmin' && !v.clinic) { $('#w_clinic').classList.add('err'); throw new Error('Clinic chunein'); }
@@ -331,6 +331,11 @@
       });
     }, u ? 'Save' : 'Add karo');
     if (u && u.user_id) $('#f_email').disabled = true;
+    $('#f_clinic').addEventListener('change', function (e) {
+      if (e.target.value !== '__new') return;
+      var pre = { owner_email: $('#f_email').value.trim(), owner_name: $('#f_name').value.trim() };
+      newClient(pre);
+    });
   }
   function userDetail(u) {
     if (!u) return;
