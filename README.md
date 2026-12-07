@@ -39,6 +39,20 @@ Clinics ke liye ek hi app: **Leads CRM** (Facebook / Instagram / Google / call),
    ```
    Ab app mein **Zeta Admin** menu dikhega: saare clinics, plan, licence date, ON/OFF.
 
+### Zeta Admin panel (sirf Super Admin)
+Link: apni app ka link + `admin.html` (jaise `https://zeta-clinic-crm.netlify.app/admin.html`).
+
+| Section | Kya kar sakte ho |
+| --- | --- |
+| Overview | Clients, MRR, users, leads, WhatsApp; kahan dhyan dena hai; licence khatam hone wale |
+| Clients | Search / filter, naya client, edit, plan, monthly fee, licence +1 / +3 / +12 mahina, ON/OFF, keys badlo, CRM kholo, delete (naam likh kar confirm) |
+| Users | Saare clients ke users, naya user (koi bhi clinic + role), role / clinic badlo, password reset email, delete |
+| Payments & licence | Payment likho, licence apne aap aage badhe, due list, history, Excel |
+| System health | Har client ka Sheet bridge, atke messages, fail WhatsApp |
+| Announcement | Saare clients ke CRM mein upar message |
+| Audit log | Har admin kaam ka record |
+| Super admins | Dusre super admin jodna |
+
 ### Step 5: Naya client (clinic) jodna
 - Client ka owner app ka link khol kar **Account banao** karega aur apna clinic set karega. Wo aapke Zeta Admin page par dikh jayega.
 - Uske staff: owner **Settings → Staff → Staff add** se email daale, phir staff usi email se **Account banao** kare.

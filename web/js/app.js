@@ -27,7 +27,7 @@
     var dd = Math.round(h / 24); return dd === 1 ? 'kal' : dd + ' din pehle';
   }
   function cleanMob(v) { var d = String(v || '').replace(/\D/g, ''); if (d.length === 12 && d.indexOf('91') === 0) d = d.slice(2); if (d.length === 11 && d[0] === '0') d = d.slice(1); if (d.length > 10) d = d.slice(-10); return d; }
-  function initials(n) { n = String(n || '?').trim(); var p = n.split(/\s+/); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase(); }
+  function initials(n) { n = String(n || '?').replace(/[^A-Za-z0-9\s]/g, ' ').trim() || '?'; var p = n.split(/\s+/); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase(); }
   function toast(msg, bad) { var t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(function () { t.className = 'toast'; }, 2800); }
   function errMsg(e) { return (e && (e.message || e.error_description)) || String(e); }
   function debounce(fn, ms) { var t; return function () { var a = arguments; clearTimeout(t); t = setTimeout(function () { fn.apply(null, a); }, ms); }; }
@@ -102,7 +102,7 @@
       '<div class="app"><aside class="side"><div class="logo"><div class="mk">Z</div><div><b>' + esc(S.clinic.name) + '</b><small>' + esc(CFG.APP_NAME || 'Zeta Clinic CRM') + '</small></div></div><nav>' +
       nav.map(function (n) {
         var sec = isSuper() && n[0] === 'admin' ? '<div class="sec">Zeta Super Admin</div>' : isSuper() && n[0] === 'dashboard' ? '<div class="sec">' + esc(S.clinic.id ? S.clinic.name : 'Clinic CRM') + '</div>' : '';
-        return sec + '<a href="#/' + n[0] + '" data-r="' + n[0] + '">' + ic(n[2]) + esc(n[1]) + '</a>';
+        return sec + '<a href="' + (n[0] === 'admin' ? 'admin.html' : '#/' + n[0]) + '" data-r="' + n[0] + '">' + ic(n[2]) + esc(n[1]) + '</a>';
       }).join('') +
       '</nav><div class="me"><b>' + esc(S.profile.full_name || S.me.user.email) + '</b><span class="muted">' + esc(roleName(role())) + '</span><br><button id="logout">Logout</button></div></aside>' +
       '<div class="main"><header class="top"><div style="flex:1;min-width:0"><h1 id="title"></h1><div class="sub" id="subtitle"></div></div>' +
@@ -111,7 +111,7 @@
       '<main class="content" id="view"></main></div></div>' +
       '<nav class="bnav">' + (isSuper() ? [['admin', 'Admin', 'shield']] : []).concat([['dashboard', 'Home', 'home'], ['leads', 'Leads', 'leads'], ['patients', 'Patients', 'users'], ['appointments', 'Appts', 'cal'], ['more', 'More', 'more']]).filter(function (n, i, a) { return !(isSuper() && n[0] === 'appointments'); })
         .filter(function (n) { return n[0] === 'more' || navAllowed(n[0]); })
-        .map(function (n) { return '<a href="' + (n[0] === 'more' ? 'javascript:void 0' : '#/' + n[0]) + '" data-r="' + n[0] + '">' + ic(n[2]) + '<span>' + n[1] + '</span></a>'; }).join('') + '</nav>' +
+        .map(function (n) { return '<a href="' + (n[0] === 'more' ? 'javascript:void 0' : n[0] === 'admin' ? 'admin.html' : '#/' + n[0]) + '" data-r="' + n[0] + '">' + ic(n[2]) + '<span>' + n[1] + '</span></a>'; }).join('') + '</nav>' +
       '<button class="fab" id="fab" aria-label="Naya">' + ic('plus') + '</button>' +
       '<div class="ov" id="ov"></div><div class="drawer" id="drawer"><div class="dh"><h2 id="dTitle"></h2><button class="iconbtn" id="dClose">' + ic('x') + '</button></div><div class="db" id="dBody"></div><div class="df" id="dFoot"></div></div>' +
       '<div class="toast" id="toast"></div>';
@@ -122,6 +122,14 @@
     $('#dClose').onclick = closeDrawer; $('#ov').onclick = closeDrawer;
     $('.bnav [data-r="more"]').onclick = moreMenu;
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDrawer(); });
+  }
+  function loadAnnouncement() {
+    DB.sel('announcements', { eq: { active: true }, order: ['created_at', false], limit: 1 }).then(function (a) {
+      if (!a || !a[0]) return;
+      var d = document.createElement('div'); d.className = 'demo';
+      if (a[0].level !== 'warning') { d.style.background = 'var(--brand-soft)'; d.style.color = '#134e47'; d.style.borderColor = '#cfe9e4'; }
+      d.textContent = a[0].message; document.body.insertBefore(d, document.body.firstChild);
+    }).catch(function () {});
   }
   function roleName(r) { return r === 'superadmin' ? 'Zeta Super Admin' : ((ROLES.filter(function (x) { return x[0] === r; })[0] || [r, r])[1]); }
   function branchOpts(sel, all) { return (all ? '<option value="all">Saari branches</option>' : '<option value="">— Branch chunein —</option>') + S.branches.filter(function (b) { return b.active; }).map(function (b) { return '<option value="' + b.id + '"' + (b.id === sel ? ' selected' : '') + '>' + esc(b.name) + '</option>'; }).join(''); }
@@ -211,7 +219,8 @@
   function route() {
     closeDrawer();
     var h = (location.hash || '').replace(/^#\/?/, '').split('/');
-    S.route = NAV.some(function (n) { return n[0] === h[0]; }) && navAllowed(h[0]) ? h[0] : (isSuper() ? 'admin' : 'dashboard');
+    if (h[0] === 'admin' && isSuper()) { location.href = 'admin.html'; return; }
+    S.route = NAV.some(function (n) { return n[0] === h[0]; }) && navAllowed(h[0]) && h[0] !== 'admin' ? h[0] : 'dashboard';
     S.routeArg = h[1] || '';
     render();
   }
@@ -1064,7 +1073,8 @@
         return pre.then(function () { return S.clinic.id ? reloadRefs() : null; }).then(function () {
           if (S.branch !== 'all' && !by(S.branches, S.branch)) S.branch = 'all';
           shell();
-          if (isSuper() && !location.hash) location.hash = S.viewing ? '#/dashboard' : '#/admin';
+          if (isSuper() && !S.clinic.id) { location.href = 'admin.html'; return; }
+          loadAnnouncement();
           window.onhashchange = route; route();
         });
       });

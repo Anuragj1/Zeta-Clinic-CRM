@@ -67,7 +67,7 @@
   /* ------------------------------ DEMO ------------------------------ */
   function Demo() {
     var S = { clinics: [], branches: [], doctors: [], profiles: [], invites: [], patients: [], appointments: [], followups: [],
-      tracked_numbers: [], leads: [], lead_events: [], templates: [], message_queue: [] };
+      tracked_numbers: [], leads: [], lead_events: [], templates: [], message_queue: [], admin_payments: [], admin_audit: [], announcements: [] };
     var user = null;
     function now() { return new Date().toISOString(); }
     function day(n, hh, mm) { var d = new Date(); d.setDate(d.getDate() + n); d.setHours(hh || 0, mm || 0, 0, 0); return d.toISOString(); }
@@ -197,6 +197,32 @@
       capture_lead: function (a) { return upsertLead(a.p_mobile, a.p_name, (a.p_source || 'other').toLowerCase(), a.p_campaign, null, null, 'form', 'Form: ' + (a.p_campaign || a.p_source)); },
       invite_staff: function (a) { add('invites', { clinic_id: S.clinics[0].id, email: a.p_email, full_name: a.p_name, role: a.p_role, branch_id: a.p_branch }); return null; },
       create_my_clinic: function () { return S.clinics[0].id; },
+      admin_overview: function () {
+        var since = new Date(Date.now() - 30 * 86400000).toISOString();
+        return S.clinics.map(function (c) {
+          var f = function (t, x) { return S[t].filter(function (r) { return r.clinic_id === c.id && (!x || x(r)); }).length; };
+          var own = S.profiles.filter(function (p) { return p.clinic_id === c.id && (p.role === 'owner' || p.role === 'superadmin'); })[0];
+          var inv = S.invites.filter(function (i) { return i.clinic_id === c.id && i.role === 'owner'; })[0];
+          return Object.assign(clone(c), { branches: f('branches'), users: f('profiles'), invites: f('invites'), owner: own ? { name: own.full_name, email: own.email, role: own.role } : null,
+            owner_invite: inv ? { name: inv.full_name, email: inv.email } : null, leads30: f('leads', function (r) { return r.created_at >= since; }), patients: f('patients'), appts30: f('appointments', function (r) { return r.starts_at >= since; }),
+            sent30: f('message_queue', function (r) { return r.status === 'sent'; }), failed30: f('message_queue', function (r) { return r.status === 'failed'; }), stuck: f('message_queue', function (r) { return r.status === 'queued'; }),
+            bridge_seen: c.name.indexOf('Patidar') > -1 ? new Date(Date.now() - 9 * 60000).toISOString() : null, last_activity: now() });
+        });
+      },
+      admin_users: function () {
+        return S.profiles.map(function (p) { var c = find('clinics', p.clinic_id); return { user_id: p.user_id, email: p.email, full_name: p.full_name, role: p.role, clinic_id: p.clinic_id, clinic_name: c ? c.name : null, created_at: p.created_at || now(), last_sign_in_at: now(), pending: false }; })
+          .concat(S.invites.map(function (i) { var c = find('clinics', i.clinic_id); return { user_id: null, email: i.email, full_name: i.full_name, role: i.role, clinic_id: i.clinic_id, clinic_name: c ? c.name : null, created_at: i.created_at, pending: true }; }));
+      },
+      admin_update_clinic: function (a) { var c = find('clinics', a.p_id); Object.keys(a.p).forEach(function (k) { c[k] = a.p[k] === '' ? null : a.p[k]; }); audit('clinic.update', c.name); return null; },
+      admin_extend: function (a) { var c = find('clinics', a.p_id), base = c.licence_until && c.licence_until > ymd(0) ? c.licence_until : ymd(0), d = new Date(base + 'T00:00:00'); d.setMonth(d.getMonth() + a.p_months); c.licence_until = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); c.active = true; audit('clinic.extend', c.name); return c.licence_until; },
+      admin_record_payment: function (a) { var c = find('clinics', a.p_clinic); add('admin_payments', { clinic_id: c.id, clinic_name: c.name, amount: a.p_amount, paid_on: a.p_paid_on || ymd(0), months: a.p_months, mode: a.p_mode, note: a.p_note }); audit('payment.add', c.name); return a.p_months ? RPC.admin_extend({ p_id: c.id, p_months: a.p_months }) : null; },
+      admin_rotate_key: function (a) { var c = find('clinics', a.p_id), k = uid().replace(/-/g, ''); if (a.p_which === 'bridge') c.bridge_key = k; else c.webhook_key = k; audit('clinic.rotate_key', c.name); return k; },
+      admin_delete_clinic: function (a) { var c = find('clinics', a.p_id); if (String(a.p_confirm).toLowerCase() !== c.name.toLowerCase()) throw new Error('Confirm ke liye clinic ka naam bilkul sahi likhein'); ['branches', 'doctors', 'patients', 'appointments', 'followups', 'leads', 'lead_events', 'templates', 'message_queue', 'tracked_numbers', 'invites'].forEach(function (t) { S[t] = S[t].filter(function (r) { return r.clinic_id !== c.id; }); }); S.profiles.forEach(function (p) { if (p.clinic_id === c.id && p.role !== 'superadmin') p.clinic_id = null; }); if (a.p_delete_users) S.profiles = S.profiles.filter(function (p) { return p.clinic_id || p.role === 'superadmin'; }); S.clinics = S.clinics.filter(function (x) { return x.id !== c.id; }); audit('clinic.delete', c.name); return null; },
+      admin_add_user: function (a) { var p = S.profiles.filter(function (x) { return x.email === a.p_email; })[0]; if (p) { p.clinic_id = a.p_clinic || p.clinic_id; p.role = a.p_role; audit('user.update', a.p_email); return 'updated'; } add('invites', { clinic_id: a.p_clinic, email: a.p_email, full_name: a.p_name, role: a.p_role, branch_id: null }); audit('user.invite', a.p_email); return 'invited'; },
+      admin_set_user: function (a) { var p = S.profiles.filter(function (x) { return x.user_id === a.p_user; })[0]; p.clinic_id = a.p_clinic; p.role = a.p_role; audit('user.update', p.email); return null; },
+      admin_delete_user: function (a) { if (!a.p_user) { S.invites = S.invites.filter(function (i) { return i.email !== a.p_email; }); return null; } if (a.p_user === 'demo-user') throw new Error('Apna khud ka account delete nahi kar sakte'); S.profiles = S.profiles.filter(function (p) { return p.user_id !== a.p_user; }); audit('user.delete', a.p_email); return null; },
+      admin_log_view: function (a) { audit('crm.open', (find('clinics', a.p_clinic) || {}).name); return null; },
+      admin_announce: function (a) { S.announcements.forEach(function (x) { x.active = false; }); if (a.p_message) add('announcements', { message: a.p_message, level: a.p_level, active: true }); audit('announce', ''); return null; },
       admin_create_clinic: function (a) {
         var c = add('clinics', { name: a.p_name, phone: a.p_phone, city: a.p_city, plan: a.p_plan || 'starter', active: true, licence_until: null, settings: {}, webhook_key: uid(), bridge_key: uid() });
         (a.p_branches || []).forEach(function (b, i) { add('branches', { clinic_id: c.id, name: b.name, map_link: b.map_link, active: true, sort: i + 1 }); });
@@ -204,6 +230,7 @@
         return c.id;
       }
     };
+    function audit(action, target) { add('admin_audit', { actor: 'demo-user', actor_email: 'owner@demo.in', action: action, target: target, detail: '' }); }
     function P(fn) { return new Promise(function (res, rej) { setTimeout(function () { try { res(fn()); } catch (e) { rej(e); } }, 90); }); }
     return {
       demo: true,
