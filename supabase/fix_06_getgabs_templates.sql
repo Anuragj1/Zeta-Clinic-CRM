@@ -572,3 +572,16 @@ end $$;
 
 revoke all on function wa_collect_one_(uuid), wa_collect() from public, anon, authenticated;
 grant execute on function wa_set_text(text, text), wa_send_direct(text, text, text, text, text[], text, uuid), wa_direct_result(uuid), wa_config_get() to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Disconnect Getgabs (key removed, automatic messages back to Sheet mode; template choices kept)
+-- ---------------------------------------------------------------------
+create or replace function wa_disconnect() returns boolean
+language plpgsql security definer set search_path = public as $$
+declare cid uuid := wa_can_edit_();
+begin
+  update wa_config set api_key = null, provider = 'sheet', fetch_stage = null, fetch_token = null, fetch_acc = null, updated_at = now() where clinic_id = cid;
+  -- anything already waiting for Getgabs is left in the queue (it will go when connected again or via Sheet)
+  return true;
+end $$;
+grant execute on function wa_disconnect() to authenticated;
