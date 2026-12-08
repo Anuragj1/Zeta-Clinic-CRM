@@ -1557,23 +1557,23 @@
   function waApi(cfg, active) {
     if (cfg._missing) { $('#waBody').innerHTML = ''; return; }
     var tpl = S.templates.slice().sort(function (a, b) { return Object.keys(WA_SAMPLE).indexOf(a.key) - Object.keys(WA_SAMPLE).indexOf(b.key); });
-    var ro = !canEditWa(), connected = cfg.has_key && cfg.sender && cfg.campaign_id, editing = !connected || S.sub.waEdit, R = waRemote(cfg);
+    var ro = !canEditWa(), connected = cfg.has_key && cfg.sender, editing = !connected || S.sub.waEdit, R = waRemote(cfg);
     var row = function (k, v) { return '<div class="cnrow"><span>' + k + '</span><b>' + v + '</b></div>'; };
     var conn;
     if (!editing) {
       conn = '<div class="card mt conn on"><div class="bd"><div class="cnhead"><div class="cnic">' + ic('check') + '</div><div style="flex:1;min-width:0"><h3 style="margin:0">Getgabs se connected</h3><div class="muted">' + (active === 'getgabs_api' ? 'Saare automatic WhatsApp messages seedha Getgabs API se ja rahe hain.' : 'Connected hai, lekin automatic messages abhi Google Sheet se ja rahe hain.') + '</div></div>' + pill(active === 'getgabs_api' ? 'Chalu' : 'Band', active === 'getgabs_api' ? 'green' : 'amber') + '</div>' +
-        '<div class="cngrid">' + row('API key', esc(cfg.key_hint || '')) + row('Sender number', esc('+' + cfg.sender)) + row('Campaign ID', esc(cfg.campaign_id)) + row('Templates', R.length + (cfg.remote_at ? ' <span class="muted" style="font-weight:500">• ' + esc(ago(cfg.remote_at)) + '</span>' : '')) + '</div>' +
+        '<div class="cngrid">' + row('API key', esc(cfg.key_hint || '')) + row('Sender number', esc('+' + cfg.sender)) + row('Templates', R.length + (cfg.remote_at ? ' <span class="muted" style="font-weight:500">• ' + esc(ago(cfg.remote_at)) + '</span>' : '')) + '</div>' +
         (ro ? '' : '<div class="cnbtns">' + (active !== 'getgabs_api' ? '<button class="btn pri" id="gOn">Automatic messages Getgabs se chalu karo</button>' : '') +
           '<button class="btn" id="gRefresh">' + ic('repeat') + 'Templates refresh</button><button class="btn" id="gSendAny">' + ic('wa') + 'Template bhejo</button><button class="btn" id="gEdit">Details badlo</button><button class="btn red" id="gDisc">Disconnect</button></div>') +
         '<div id="gFetchOut" class="mt"></div></div></div>';
     } else {
       conn = '<div class="card mt"><div class="hd"><h3>' + (connected ? 'Getgabs details badlo' : 'Getgabs connect karo') + '</h3></div><div class="bd">' +
         (ro ? '<div class="warn">Sirf owner / admin Getgabs connect kar sakte hain.</div>' :
-        '<p class="muted" style="margin-top:0">Sirf ek baar. Ye 3 cheezein Getgabs se copy karke daalo aur <b>Connect</b> dabao — CRM key check karega aur aapke saare templates le aayega. Key sirf database mein save hoti hai.</p>' +
+        '<p class="muted" style="margin-top:0">Sirf ek baar. Bas API key aur apna WhatsApp number daalo aur <b>Connect</b> dabao — CRM key check karega aur aapke saare templates le aayega. Key sirf database mein save hoti hai.</p>' +
         '<div class="frow"><div class="fld"><label>API key ' + (cfg.has_key ? '' : '<span class="req">*</span>') + '</label><input class="inp" id="gKey" type="password" autocomplete="off" placeholder="' + esc(cfg.has_key ? 'Save hai (' + cfg.key_hint + ') — badalni ho to nayi paste karo' : 'Getgabs › Settings › Developer Tools › API Keys') + '"><div class="hint">Getgabs mein 👁 dabake poori key copy karo</div></div>' +
         '<div class="fld"><label>Sender number <span class="req">*</span></label><input class="inp" id="gSender" inputmode="numeric" value="' + esc(cfg.sender || '') + '" placeholder="919876543210"><div class="hint">Aapka WhatsApp Business number jo Getgabs se juda hai</div></div></div>' +
-        '<div class="fld"><label>Campaign ID <span class="req">*</span></label><input class="inp" id="gCamp" value="' + esc(cfg.campaign_id || '') + '" placeholder="Getgabs › Campaign Lists › Campaign ID"><div class="hint">Getgabs mein ek campaign banao (WhatsApp Book mein 1 number) → Campaign Lists se ID. API messages ki report isi mein dikhegi.</div></div>' +
         '<details class="adv"><summary>Advanced (zaroorat nahi — sab pehle se bhara hai)</summary>' +
+          '<div class="fld mt"><label>Campaign ID (optional)</label><input class="inp" id="gCamp" value="' + esc(cfg.campaign_id || '') + '" placeholder="Zaroorat nahi — khaali chhodo"></div>' +
           '<div class="frow mt"><div class="fld"><label>Default language</label><input class="inp" id="gLang" value="' + esc(cfg.lang || 'en') + '"></div><div class="fld"><label>Templates list method</label><select class="inp" id="gTplM"><option' + (cfg.tpl_method === 'GET' ? ' selected' : '') + '>GET</option><option' + (cfg.tpl_method !== 'GET' ? ' selected' : '') + '>POST</option></select></div></div>' +
           '<label class="lbl">Send Template URL</label><input class="inp mono" id="gUrl" value="' + esc(cfg.api_url || 'https://app.getgabs.com/whatsappbusiness/send-templated-message') + '">' +
           '<label class="lbl mt">Fetch All Templates URL</label><input class="inp mono" id="gTplUrl" value="' + esc(cfg.tpl_url || 'https://app.getgabs.com/partners/api/template/fetchAll') + '">' +
@@ -1610,7 +1610,6 @@
       var k = $('#gKey').value.trim(), snd = $('#gSender').value.replace(/\D/g, ''), camp = $('#gCamp').value.trim(), hdr, btn = this;
       if (!k && !cfg.has_key) { toast('API key daalo', true); $('#gKey').focus(); return; }
       if (snd.length < 10) { toast('Sender number daalo (jaise 919876543210)', true); $('#gSender').focus(); return; }
-      if (!camp) { toast('Campaign ID daalo', true); $('#gCamp').focus(); return; }
       try { hdr = JSON.parse($('#gHdr').value || '{}'); } catch (e) { toast('Headers sahi JSON nahi hain', true); return; }
       var p = { sender: snd, campaign_id: camp, lang: $('#gLang').value.trim() || 'en', api_url: $('#gUrl').value.trim(), tpl_url: $('#gTplUrl').value.trim(), tpl_method: $('#gTplM').value, body_tpl: $('#gBody').value, headers: hdr, provider: 'getgabs_api' };
       if (k) p.api_key = k;

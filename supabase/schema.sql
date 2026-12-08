@@ -1610,6 +1610,7 @@ begin
   b := replace(b, '{{name}}', wa_esc_(coalesce(nullif(v->>'name', ''), nm)));
   j := b::jsonb;
   if coalesce(array_length(vals, 1), 0) = 0 and j #> '{template,components}' is not null then j := j #- '{template,components}'; end if;
+  if coalesce(c.campaign_id, '') = '' and j ? 'campaign_id' then j := j - 'campaign_id'; end if;   -- campaign is optional
   return j;
 end $$;
 revoke all on function wa_body_(wa_config, templates, text, text, jsonb) from public, anon, authenticated;
