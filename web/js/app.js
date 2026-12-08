@@ -492,11 +492,12 @@
         (tn ? '<dt>Ad number</dt><dd>' + esc(tn.label + ' (' + tn.number + ')') + '</dd>' : '') + '<dt>Aayi</dt><dd>' + esc(fmtDate(l.created_at) + ' ' + fmtTime(l.created_at)) + '</dd>' + (l.notes ? '<dt>Notes</dt><dd>' + esc(l.notes) + '</dd>' : '') + '</dl>' +
         '<div class="mt"><label class="muted" style="font-size:12.5px;font-weight:650">Stage badlo</label><div class="chips" id="lStg" style="margin-top:6px">' + STAGES.map(function (s) { return '<button class="chip' + (s[0] === l.stage ? ' on' : '') + '" data-s="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div></div>' +
         '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="tel:+91' + cleanMob(l.mobile) + '">' + ic('phone') + 'Call</a><a class="btn" href="' + waLink(l.mobile) + '" target="_blank" rel="noopener">' + ic('wa') + 'WhatsApp</a>' +
-        '<button class="btn pri" id="lBook">' + ic('cal') + 'Appointment book karo</button><button class="btn" id="lEdit">Edit</button></div>' +
+        '<button class="btn" id="lWa">' + ic('wa') + 'Template bhejo</button><button class="btn pri" id="lBook">' + ic('cal') + 'Appointment book karo</button><button class="btn" id="lEdit">Edit</button></div>' +
         '<div class="mt"><div class="frow" style="grid-template-columns:1fr auto"><input class="inp" id="lNote" placeholder="Note likho (jaise: kal call karna)"><button class="btn" id="lNoteBtn">Add</button></div></div>' +
         '<h4 style="margin:18px 0 10px">Timeline</h4><div class="timeline">' + (ev.length ? ev.map(function (e) { return '<div class="tl">' + esc(e.d) + '<small>' + esc(fmtDate(e.t) + ' ' + fmtTime(e.t)) + '</small></div>'; }).join('') : '<div class="muted">Kuch nahi</div>') + '</div>';
       $('#lStg').onclick = function (e) { var b = e.target.closest('.chip'); if (!b) return; setStage(l.id, b.dataset.s).then(function () { leadDetail(l.id); if (S.route === 'leads') loadLeads(); }); };
       $('#lEdit').onclick = function () { leadForm(l); };
+      $('#lWa').onclick = function () { waSendDrawer({ mobile: l.mobile, name: l.name, ref_type: 'lead', ref_id: l.id }); };
       $('#lNoteBtn').onclick = function () { var t = $('#lNote').value.trim(); if (!t) return; DB.ins('lead_events', { clinic_id: S.clinic.id, lead_id: l.id, kind: 'note', detail: t }).then(function () { return DB.upd('leads', l.id, { last_activity_at: new Date().toISOString() }); }).then(function () { leadDetail(l.id); }); };
       $('#lBook').onclick = function () { bookFromLead(l); };
     }).catch(function (e) { $('#dBody').innerHTML = '<div class="empty">' + esc(errMsg(e)) + '</div>'; });
@@ -510,7 +511,7 @@
       return DB.upd('leads', l.id, { patient_id: p.id }).then(function () { return p; });
     }).then(function (p) { apptForm({ patient: p, branch_id: l.branch_id, onSaved: function () { setStage(l.id, 'booked'); } }); }).catch(function (e) { toast(errMsg(e), true); });
   }
-  function tplName(k) { var t = S.templates.filter(function (x) { return x.key === k; })[0]; return t ? t.name : k; }
+  function tplName(k) { if (String(k).indexOf('gg:') === 0) return String(k).slice(3) + ' (Getgabs)'; var t = S.templates.filter(function (x) { return x.key === k; })[0]; return t ? t.name : k; }
 
   /* =====================================================================
      PATIENTS
@@ -563,7 +564,7 @@
       $('#dTitle').textContent = p.name;
       $('#dBody').innerHTML = '<dl class="kv"><dt>Patient ID</dt><dd>' + esc(p.code || '—') + '</dd><dt>Mobile</dt><dd>' + esc(cleanMob(p.mobile)) + '</dd><dt>Branch</dt><dd>' + esc(bName(p.branch_id) || '—') + '</dd>' +
         '<dt>Gender / umar</dt><dd>' + esc([p.gender, p.age].filter(Boolean).join(', ') || '—') + '</dd><dt>City</dt><dd>' + esc(p.city || '—') + '</dd><dt>Source</dt><dd>' + esc(srcName(p.source)) + '</dd>' + (p.notes ? '<dt>Notes</dt><dd>' + esc(p.notes) + '</dd>' : '') + '</dl>' +
-        '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="pBook">' + ic('cal') + 'Appointment</button><button class="btn" id="pFu">' + ic('repeat') + 'Follow-up</button><button class="btn" id="pEdit">Edit</button>' + contact(p.mobile) + '</div>' +
+        '<div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="pBook">' + ic('cal') + 'Appointment</button><button class="btn" id="pFu">' + ic('repeat') + 'Follow-up</button><button class="btn" id="pEdit">Edit</button><button class="btn" id="pWa">' + ic('wa') + 'Template bhejo</button>' + contact(p.mobile) + '</div>' +
         '<h4 style="margin:18px 0 8px">Appointments</h4><div class="card rows">' + (r[1].length ? r[1].map(function (a) { return '<div class="row" data-appt="' + a.id + '"><div class="mid"><div class="nm">' + esc(fmtDate(a.starts_at) + ' • ' + fmtTime(a.starts_at)) + '</div><div class="meta">' + esc([bName(a.branch_id), dName(a.doctor_id), a.reason].filter(Boolean).join(' • ')) + '</div></div>' + apptPill(a.status) + '</div>'; }).join('') : '<div class="empty">Abhi koi appointment nahi</div>') + '</div>' +
         '<h4 style="margin:18px 0 8px">Follow-ups</h4><div class="card rows">' + (r[2].length ? r[2].map(function (f) { return '<div class="row" data-fu="' + f.id + '"><div class="mid"><div class="nm">' + esc(fmtDate(f.due_date)) + '</div><div class="meta">' + esc([f.every_days ? 'Har ' + everyName(f.every_days) : 'Ek baar', f.note].filter(Boolean).join(' • ')) + '</div></div>' + pill(f.status === 'pending' ? 'Pending' : f.status === 'done' ? 'Done' : f.status, f.status === 'done' ? 'green' : f.status === 'pending' ? 'amber' : '') + '</div>'; }).join('') : '<div class="empty">Koi follow-up nahi</div>') + '</div>';
       r[1].forEach(function (a) { a.patient = p; }); r[2].forEach(function (f) { f.patient = p; });
@@ -571,6 +572,7 @@
       $('#pBook').onclick = function () { apptForm({ patient: p }); };
       $('#pFu').onclick = function () { followupForm({ patient: p }); };
       $('#pEdit').onclick = function () { patientForm(p, function () { patientDetail(p.id); }); };
+      $('#pWa').onclick = function () { waSendDrawer({ mobile: p.mobile, name: p.name, ref_type: 'patient', ref_id: p.id }); };
     });
   }
 
@@ -799,10 +801,24 @@
       var cls = { queued: 'amber', sending: 'amber', sent: 'green', failed: 'red', cancelled: '' };
       $('#mList').innerHTML = '<div class="card"><div class="rows">' + (M.length ? M.map(function (m) {
         return '<div class="row" style="cursor:default"><div class="av" style="color:var(--wa);background:#eafaf0">' + ic('wa') + '</div><div class="mid"><div class="nm">' + esc(tplName(m.template_key)) + '</div><div class="meta">' + esc([m.to_name, cleanMob(m.to_mobile), fmtDate(m.created_at) + ' ' + fmtTime(m.created_at), m.error].filter(Boolean).join(' • ')) + '</div></div>' + pill(m.status, cls[m.status]) + '</div>';
-      }).join('') : '<div class="empty">Koi message nahi</div>') + '</div></div><p class="muted">"Queue mein" wale messages WhatsApp connector (Getgabs / Sheet bridge) har 5 minute mein utha kar bhejta hai.</p>';
+      }).join('') : '<div class="empty">Koi message nahi</div>') + '</div></div><p class="muted">"Queue mein" wale messages WhatsApp connector (Getgabs / Sheet bridge) har minute utha kar bhejta hai.</p>';
     });
   }
   function msgTemplates() {
+    $('#mBody').innerHTML = '<div class="loader"><div class="spin"></div></div>';
+    return waCfg(true).catch(function () { return {}; }).then(function (cfg) {
+      var list = waRemote(cfg);
+      if (list.length) {
+        var ro = !canEditWa();
+        $('#mBody').innerHTML = '<div class="toolbar"><div class="info" style="flex:1;margin:0">Ye aapke <b>Getgabs</b> ke templates hain. Kisi ko bhi bhejne ke liye "Bhejo" dabao. Kaunsa template apne aap (confirm / reminder / follow-up) jaye — <a href="#/settings/whatsapp">Settings › WhatsApp</a>.</div><button class="btn pri" id="mSend">' + ic('wa') + 'Template bhejo</button></div>' + waGallery(list, ro);
+        $('#mSend').onclick = function () { waSendDrawer({}); };
+        waGalleryBind($('#mBody'), list, function () { msgTemplates(); });
+        return;
+      }
+      msgTemplatesOld();
+    });
+  }
+  function msgTemplatesOld() {
     $('#mBody').innerHTML = '<div class="info" style="margin-bottom:14px">Asli WhatsApp template Getgabs / Meta mein approve hota hai. Yahan har template ko ON / OFF karo aur batao ki Sheet bridge kis tab mein row daale.</div><div class="card"><div class="rows">' +
       S.templates.map(function (t) {
         return '<div class="row" data-tpl="' + t.id + '"><div class="mid"><div class="nm">' + esc(t.name) + ' <span class="muted" style="font-weight:500">' + esc(t.key) + '</span></div><div class="meta">' + esc((t.sheet_tab ? 'Sheet tab: ' + t.sheet_tab + ' • ' : '') + (t.body || '')) + '</div></div>' + pill(t.active ? 'ON' : 'OFF', t.active ? 'green' : '') + '</div>';
@@ -1308,7 +1324,8 @@
       Object.keys(x).forEach(function (k) { walk(x[k], d + 1); });
     })(j, 0);
     if (!found) return null;
-    return found.filter(nameOf).map(function (o) {
+    var seenT = {};
+    return found.filter(nameOf).filter(function (o) { var k = (o.template_id || o.id || '') + '|' + nameOf(o) + '|' + JSON.stringify(o.language || o.language_code || ''); if (seenT[k]) return false; seenT[k] = 1; return true; }).map(function (o) {
       var comps = o.components || (o.template && o.template.components) || [], body = '', header = '', buttons = [];
       if (typeof comps === 'string') { try { comps = JSON.parse(comps); } catch (e) { comps = []; } }
       (Array.isArray(comps) ? comps : []).forEach(function (c) {
@@ -1317,12 +1334,13 @@
         if (t === 'HEADER') header = c.format && c.format !== 'TEXT' ? '[' + c.format + ']' : (c.text || '');
         if (t === 'BUTTONS') (c.buttons || []).forEach(function (b) { buttons.push(b.text || b.type); });
       });
-      body = body || o.body || o.text || o.content || o.template_body || o.bodyText || o.data || '';
-      if (typeof body !== 'string') body = JSON.stringify(body);
+      body = body || o.body || o.text || o.content || o.template_body || o.bodyText || o.body_text || o.templateBody || o.message || '';
+      if (typeof body !== 'string') body = '';
+      if (!body) (function deep(x, d) { if (body || d > 4 || !x || typeof x !== 'object') return; Object.keys(x).forEach(function (k) { var v = x[k]; if (body) return; if (typeof v === 'string' && (/\{\{\s*\d+\s*\}\}/.test(v) || (/body|text|content|message/i.test(k) && v.length > 8))) body = v; else if (v && typeof v === 'object') deep(v, d + 1); }); })(o, 0);
       var lang = o.language || o.language_code || o.languageCode || o.lang || '';
       if (lang && typeof lang === 'object') lang = lang.code || lang.policy || '';
       var vars = 0; (body.match(/\{\{\s*(\d+)\s*\}\}/g) || []).forEach(function (m) { vars = Math.max(vars, +m.replace(/\D/g, '')); });
-      return { name: String(nameOf(o)), status: String(o.status || o.template_status || o.templateStatus || '').toUpperCase(), lang: String(lang || ''), category: String(o.category || o.template_category || ''), body: body, header: header, buttons: buttons, vars: vars };
+      return { id: String(o.template_id || o.id || ''), name: String(nameOf(o)), status: String(o.status || o.template_status || o.templateStatus || '').toUpperCase(), lang: String(lang || ''), category: String(o.category || o.template_category || ''), body: body, header: header, buttons: buttons, vars: vars };
     });
   }
   function waFillVars(body, n) { var s = esc(body || '(text nahi mila)'); return s.replace(/\{\{\s*(\d+)\s*\}\}/g, function (m, d) { return '<b class="wv">{{' + d + '}}</b>'; }).replace(/\n/g, '<br>'); }
@@ -1376,11 +1394,7 @@
         (t.wa_name && !r ? '<option value="' + esc(t.wa_name) + '" selected>' + esc(t.wa_name) + ' (Getgabs list mein nahi)</option>' : '') + '</select>' +
         '<div class="mrb">' + waRowBody(t, r, ro) + '</div></div>';
     }).join('') + '</div>' +
-      '<h4 style="margin:22px 0 10px">Aapke Getgabs templates (' + remote.length + ')</h4><div class="tplgrid">' + remote.map(function (r) {
-        return '<div class="tplc"><div class="tplh"><b style="word-break:break-all">' + esc(r.name) + '</b>' + pill(r.status || '—', /APPROV|ACTIVE/.test(r.status) ? 'green' : /REJECT|DISABL|PAUSE/.test(r.status) ? 'red' : 'amber') + '</div><div class="muted" style="font-size:12px">' + esc([r.lang, r.category, r.vars ? r.vars + ' variables' : ''].filter(Boolean).join(' • ')) + '</div>' +
-          '<div class="wabub">' + (r.header ? '<div class="muted" style="font-size:12px">' + esc(r.header) + '</div>' : '') + waFillVars(r.body) + (r.buttons.length ? '<div class="wbtns">' + r.buttons.map(function (b) { return '<span>' + esc(b) + '</span>'; }).join('') + '</div>' : '') + '</div>' +
-          (used[r.name] ? '<div class="pill teal" style="align-self:flex-start">Use: ' + esc(used[r.name].join(', ')) + '</div>' : '') + '</div>';
-      }).join('') + '</div>';
+      '<h4 style="margin:22px 0 10px">Aapke Getgabs templates (' + remote.length + ')</h4>' + waGallery(remote, ro);
   }
   function waMapBind(remote) {
     $$('#gMap .maprow').forEach(function (row) {
@@ -1411,6 +1425,96 @@
       $('.waa', row).onchange = save;
       bindVars();
     });
+  }
+  /* ---- Getgabs templates: list merged with texts typed by the clinic ---- */
+  function waVarsIn(body) { var n = 0; (String(body || '').match(/\{\{\s*(\d+)\s*\}\}/g) || []).forEach(function (m) { n = Math.max(n, +m.replace(/\D/g, '')); }); return n; }
+  function waRemote(cfg) {
+    var tx = (cfg && cfg.tpl_texts) || {}, seen = {};
+    return ((cfg && cfg.remote_templates) || []).filter(function (r) { var k = r.name + '|' + (r.lang || ''); if (seen[k]) return false; seen[k] = 1; return true; }).map(function (r) {
+      var body = tx[r.name] || r.body || '';
+      return Object.assign({}, r, { body: body, vars: body ? waVarsIn(body) : 0, own: !!tx[r.name], buttons: r.buttons || [] });
+    });
+  }
+  function waCfg(force) {
+    if (S.waCfg && !force) return Promise.resolve(S.waCfg);
+    return DB.rpc('wa_config_get').then(function (c) { S.waCfg = c; return c; });
+  }
+  function waTextForm(r, after) {
+    formDrawer('Template ka text: ' + r.name, [{ k: 'body', l: 'Getgabs mein jo text hai woh yahan paste karo', t: 'textarea', hint: 'Variables waise hi rakho: {{1}}, {{2}} … Isse preview aur variables ki ginti sahi aayegi. Khaali chhodo = text hata do.' }],
+      { body: r.own ? r.body : (r.body || '') }, function (v) {
+        return DB.rpc('wa_set_text', { p_name: r.name, p_body: v.body || '' }).then(function (tx) { if (S.waCfg) S.waCfg.tpl_texts = tx; toast('Text save ✓'); if (after) after(); });
+      });
+  }
+  /* send any Getgabs template to one person: o = {mobile, name, ref_type, ref_id, template} */
+  function waSendDrawer(o) {
+    o = o || {};
+    openDrawer('WhatsApp template bhejo', '<div class="loader"><div class="spin"></div></div>', '');
+    waCfg(true).then(function (cfg) {
+      var L = waRemote(cfg).filter(function (r) { return !r.status || /APPROV|ACTIVE|ENABLE/.test(r.status); });
+      if (!cfg.ready) { $('#dBody').innerHTML = '<div class="warn">Pehle <b>Settings › WhatsApp connector</b> mein Getgabs API key aur Sender number save karein.</div><a class="btn pri mt" href="#/settings/whatsapp">Settings kholo</a>'; return; }
+      if (!L.length) { $('#dBody').innerHTML = '<div class="warn">Getgabs templates abhi nahi aaye. <b>Settings › WhatsApp connector</b> mein "Getgabs se templates laao" dabao.</div><a class="btn pri mt" href="#/settings/whatsapp">Settings kholo</a>'; return; }
+      var sel = o.template && L.filter(function (r) { return r.name === o.template; })[0] ? o.template : '';
+      $('#dBody').innerHTML = '<div class="frow"><div class="fld" id="w_mob"><label>Mobile <span class="req">*</span></label><input class="inp" id="sMob" inputmode="numeric" value="' + esc(o.mobile ? cleanMob(o.mobile) : '') + '" placeholder="10 digit"><div class="msg">Sahi 10 digit mobile</div></div>' +
+        '<div class="fld"><label>Naam</label><input class="inp" id="sName" value="' + esc(o.name || '') + '" placeholder="Patient / lead ka naam"></div></div>' +
+        '<div class="fld"><label>Getgabs template <span class="req">*</span></label><select class="inp" id="sTpl"><option value="">— Template chuno —</option>' +
+        ['UTILITY', 'MARKETING', 'AUTHENTICATION', ''].map(function (cat) {
+          var g = L.filter(function (r) { return cat ? String(r.category).toUpperCase() === cat : ['UTILITY', 'MARKETING', 'AUTHENTICATION'].indexOf(String(r.category).toUpperCase()) < 0; });
+          return g.length ? '<optgroup label="' + (cat || 'Other') + '">' + g.map(function (r) { return '<option value="' + esc(r.name) + '"' + (r.name === sel ? ' selected' : '') + '>' + esc(r.name + (r.lang ? ' • ' + r.lang : '')) + '</option>'; }).join('') + '</optgroup>' : '';
+        }).join('') + '</select></div><div id="sPrev"></div><div id="sOut" class="mt"></div>';
+      $('#dFoot').style.display = ''; $('#dFoot').innerHTML = '<button class="btn" id="sCancel">Band karo</button><button class="btn pri" id="sGo">' + ic('wa') + 'Bhejo</button>';
+      $('#sCancel').onclick = closeDrawer;
+      var mob = $('#sMob'); mob.addEventListener('input', function () { var v = cleanMob(mob.value); if (v !== mob.value) mob.value = v; $('#w_mob').classList.remove('err'); });
+      var n = 0;
+      function prev() {
+        var r = L.filter(function (x) { return x.name === $('#sTpl').value; })[0], box = $('#sPrev');
+        if (!r) { box.innerHTML = ''; n = 0; return; }
+        if (r.body) n = r.vars;
+        var who = $('#sName').value.trim();
+        var ins = ''; for (var i = 1; i <= n; i++) ins += '<div class="fld"><label>{{' + i + '}}</label><input class="inp svar" data-i="' + i + '" value="' + esc(i === 1 ? who : '') + '" placeholder="{{' + i + '}} ki value"></div>';
+        box.innerHTML = '<div class="wabub">' + (r.body ? waFillVars(r.body) : '<span class="muted">Is template ka text Getgabs list mein nahi aata.</span>') + '</div>' +
+          (r.body ? '' : '<div class="info mt" style="font-size:12.5px">Template mein kitne <b>{{1}}, {{2}}</b> hain? Utne variable rakho. ' + (canEditWa() ? '<a href="javascript:void 0" id="sText">Text paste karo</a> taaki aage se apne aap dikhe.' : '') + '</div><div class="mt" style="display:flex;gap:8px"><button class="btn sm" id="sAdd">+ variable</button>' + (n ? '<button class="btn sm ghost" id="sDel">− hatao</button>' : '') + '</div>') +
+          (n ? '<div class="frow mt">' + ins + '</div>' : '');
+        var a = $('#sAdd'), d = $('#sDel'), t = $('#sText');
+        if (a) a.onclick = function () { keepVals(); n++; prev(); };
+        if (d) d.onclick = function () { keepVals(); n--; prev(); };
+        if (t) t.onclick = function () { waTextForm(r, function () { waSendDrawer(Object.assign({}, o, { mobile: mob.value, name: $('#sName') ? $('#sName').value : o.name, template: r.name })); }); };
+        $$('.svar').forEach(function (x) { if (vals[x.dataset.i] != null) x.value = vals[x.dataset.i]; });
+      }
+      var vals = {};
+      function keepVals() { $$('.svar').forEach(function (x) { vals[x.dataset.i] = x.value; }); }
+      $('#sTpl').onchange = function () { vals = {}; n = 0; prev(); };
+      prev();
+      $('#sGo').onclick = function () {
+        var m = cleanMob(mob.value), tn = $('#sTpl').value, r = L.filter(function (x) { return x.name === tn; })[0], b = this;
+        if (!/^[6-9]\d{9}$/.test(m)) { $('#w_mob').classList.add('err'); return; }
+        if (!r) { toast('Template chuno', true); return; }
+        var vs = $$('.svar').map(function (x) { return x.value.trim(); });
+        if (vs.some(function (x) { return !x; })) { toast('Saare {{ }} variables bharo', true); return; }
+        b.disabled = true; $('#sOut').innerHTML = '<div class="warn">Getgabs ko bhej rahe hain…</div>';
+        DB.rpc('wa_send_direct', { p_mobile: m, p_to_name: $('#sName').value.trim() || null, p_template: r.name, p_lang: r.lang || null, p_vars: vs, p_ref_type: o.ref_type || null, p_ref_id: o.ref_id || null }).then(function (x) {
+          var k = 0;
+          (function poll() {
+            DB.rpc('wa_direct_result', { p_id: x.id }).then(function (s) {
+              if (s.status === 'sending' && ++k < 20) { setTimeout(poll, 2000); return; }
+              b.disabled = false;
+              if (s.status === 'sent') { $('#sOut').innerHTML = '<div class="info"><b>✓ Bhej diya.</b> Getgabs ne accept kar liya.</div>'; toast('WhatsApp bhej diya ✓'); }
+              else $('#sOut').innerHTML = '<div class="warn"><b>✗ Nahi gaya.</b> ' + esc(s.error || 'Getgabs se jawab nahi aaya') + '</div>' + (s.resp ? '<pre class="code" style="white-space:pre-wrap">' + esc(s.resp) + '</pre>' : '');
+            }).catch(function (e) { b.disabled = false; $('#sOut').innerHTML = '<div class="warn">' + esc(errMsg(e)) + '</div>'; });
+          })();
+        }).catch(function (e) { b.disabled = false; $('#sOut').innerHTML = '<div class="warn">' + esc(errMsg(e)) + '</div>'; });
+      };
+    }).catch(function (e) { $('#dBody').innerHTML = '<div class="warn">' + esc(errMsg(e)) + '</div>'; });
+  }
+  function waGallery(list, ro) {
+    return '<div class="tplgrid">' + list.map(function (r) {
+      return '<div class="tplc"><div class="tplh"><b style="word-break:break-all">' + esc(r.name) + '</b>' + pill(r.status || '—', /APPROV|ACTIVE/.test(r.status) ? 'green' : /REJECT|DISABL|PAUSE/.test(r.status) ? 'red' : 'amber') + '</div><div class="muted" style="font-size:12px">' + esc([r.lang, r.category, r.body ? r.vars + ' variables' : ''].filter(Boolean).join(' • ')) + '</div>' +
+        '<div class="wabub">' + (r.header ? '<div class="muted" style="font-size:12px">' + esc(r.header) + '</div>' : '') + (r.body ? waFillVars(r.body) : '<span class="muted">Text Getgabs list mein nahi aata' + (ro ? '' : ' — "Text daalo" dabake paste karo') + '</span>') + (r.buttons.length ? '<div class="wbtns">' + r.buttons.map(function (b) { return '<span>' + esc(b) + '</span>'; }).join('') + '</div>' : '') + '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' + '<button class="btn sm pri" data-gsend="' + esc(r.name) + '">' + ic('wa') + 'Bhejo</button>' + (ro ? '' : '<button class="btn sm" data-gtext="' + esc(r.name) + '">' + (r.body ? 'Text badlo' : 'Text daalo') + '</button>') + '</div></div>';
+    }).join('') + '</div>';
+  }
+  function waGalleryBind(root, list, after) {
+    $$('[data-gsend]', root).forEach(function (b) { b.onclick = function () { waSendDrawer({ template: b.dataset.gsend }); }; });
+    $$('[data-gtext]', root).forEach(function (b) { b.onclick = function () { waTextForm(list.filter(function (r) { return r.name === b.dataset.gtext; })[0], after); }; });
   }
   function setWhatsapp() {
     var c = S.clinic, since = new Date(Date.now() - 7 * 864e5).toISOString();
@@ -1471,9 +1575,9 @@
       step(2, 'Getgabs ke templates yahan laao', '<p>API key save karke neeche button dabao — Getgabs mein jo bhi templates bane hain (flows wale bhi) sab yahan aa jayenge. Phir har CRM message ke liye apna Getgabs template chuno.</p>' +
         '<details class="adv"><summary>Templates list API (pehle se bhara hai)</summary><div class="frow mt"><div class="fld"><label>Fetch All Templates URL</label><input class="inp mono" id="gTplUrl" value="' + esc(cfg.tpl_url || 'https://app.getgabs.com/partners/api/template/fetchAll') + '"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs docs › Template Management › Fetch All Templates. Session token CRM khud API key se leta hai.</div></div>' +
         '<div class="fld"><label>Method</label><select class="inp" id="gTplM"' + (ro ? ' disabled' : '') + '><option' + (cfg.tpl_method === 'GET' ? ' selected' : '') + '>GET</option><option' + (cfg.tpl_method !== 'GET' ? ' selected' : '') + '>POST</option></select></div></div></details>' +
-        '<button class="btn pri" id="gFetch"' + (ro ? ' disabled' : '') + '>' + ic('download') + 'Getgabs se templates laao</button>' + (cfg.remote_at ? ' <span class="muted">Aakhri baar: ' + esc(ago(cfg.remote_at)) + ' • ' + (cfg.remote_templates || []).length + ' templates</span>' : '') + '<div id="gFetchOut" class="mt"></div>' +
-        '<div id="gMap" class="mt">' + waMapHtml(tpl, cfg.remote_templates || [], ro) + '</div>') +
-      step(3, 'Test karo', '<p>Apna number daalo aur template chuno. Ye turant Getgabs API ko bhejega aur Getgabs ka asli jawab neeche dikhayega.</p><div class="frow" style="align-items:end"><div class="fld"><label>Mobile</label><input class="inp" id="gMob" inputmode="numeric" placeholder="10 digit"></div><div class="fld"><label>Template</label><select class="inp" id="gTpl">' + (function () { var f = (tpl.filter(function (t) { return t.wa_name; })[0] || {}).key; return tpl.map(function (t) { return '<option value="' + esc(t.key) + '"' + (t.key === f ? ' selected' : '') + '>' + esc(t.name) + (t.wa_name ? '' : ' (naam baaki)') + '</option>'; }).join(''); })() + '</select></div></div><button class="btn pri" id="gTest"' + (ro ? ' disabled' : '') + '>' + ic('wa') + 'Test bhejo</button><div id="gTestOut" class="mt"></div>') +
+        '<button class="btn pri" id="gFetch"' + (ro ? ' disabled' : '') + '>' + ic('download') + 'Getgabs se templates laao</button>' + (cfg.remote_at ? ' <span class="muted">Aakhri baar: ' + esc(ago(cfg.remote_at)) + ' • ' + waRemote(cfg).length + ' templates</span>' : '') + '<div id="gFetchOut" class="mt"></div>' +
+        '<div id="gMap" class="mt">' + waMapHtml(tpl, waRemote(cfg), ro) + '</div>') +
+      step(3, 'Test karo / kisi ko bhi bhejo', '<p>Koi bhi Getgabs template kisi bhi number par abhi bhejo — Getgabs ka asli jawab turant dikhega. Patient / lead ke page par bhi <b>"Template bhejo"</b> button hai.</p><button class="btn pri" id="gSendAny">' + ic('wa') + 'Template bhejo</button>') +
       (active === 'getgabs_api' ? '<div class="wstep"><div class="wn">✓</div><div class="wb"><h4>Chalu hai</h4><p class="muted">Wapas Sheet par jana ho: <button class="btn sm" id="waOnSheet"' + (ro ? ' disabled' : '') + '>Google Sheet par wapas</button></p></div></div>' :
         step(4, 'Chalu karo', '<p>Test mein WhatsApp aa gaya? To ab chalu karo — iske baad saare confirm, reminder aur follow-up messages seedha API se jayenge (Sheet bridge apne aap ruk jayega).</p><button class="btn pri" id="waOnApi2"' + (ro ? ' disabled' : '') + '>Getgabs API chalu karo</button>')) +
       '</div></div>';
@@ -1490,7 +1594,8 @@
       var b = this; b.disabled = true;
       DB.rpc('wa_config_save', { p: p }).then(function () { toast('Getgabs settings save ✓'); setWhatsapp(); }).catch(function (e) { b.disabled = false; toast(errMsg(e), true); });
     };
-    waMapBind(cfg.remote_templates || []);
+    waMapBind(waRemote(cfg)); waGalleryBind($('#gMap'), waRemote(cfg), function () { setWhatsapp(); });
+    $('#gSendAny').onclick = function () { waSendDrawer({}); };
     $('#gFetch').onclick = function () {
       var url = $('#gTplUrl').value.trim(), btn = this;
       if (!/^https:\/\//.test(url)) { toast('Templates list URL (https://…) daalo', true); return; }
@@ -1500,32 +1605,10 @@
         cfg.has_key = c2.has_key;
         waFetch(btn, function (list, x) {
           if (!list) { $('#gFetchOut').innerHTML = '<div class="warn"><b>Templates samajh nahi aaye' + (x.status ? ' (HTTP ' + x.status + ')' : '') + '.</b> URL / method check karo. Getgabs ka jawab:</div><pre class="code" style="white-space:pre-wrap;max-height:260px;overflow:auto">' + esc((x.content || x.error || '(khaali)').slice(0, 3000)) + '</pre>'; return; }
-          cfg.remote_templates = list; cfg.remote_at = new Date().toISOString(); $('#gFetchOut').innerHTML = '';
-          $('#gMap').innerHTML = waMapHtml(tpl, list, ro); waMapBind(list);
+          cfg.remote_templates = list; cfg.remote_at = new Date().toISOString(); $('#gFetchOut').innerHTML = ''; S.waCfg = null;
+          var M2 = waRemote(cfg); $('#gMap').innerHTML = waMapHtml(tpl, M2, ro); waMapBind(M2); waGalleryBind($('#gMap'), M2, function () { setWhatsapp(); });
         });
       }).catch(function (e) { toast(errMsg(e), true); });
-    };
-    var mob = $('#gMob'); mob.addEventListener('input', function () { var v = cleanMob(mob.value); if (v !== mob.value) mob.value = v; });
-    $('#gTest').onclick = function () {
-      var m = cleanMob(mob.value), b = this, out = $('#gTestOut');
-      if (!/^[6-9]\d{9}$/.test(m)) { toast('Sahi 10 digit mobile daalein', true); return; }
-      b.disabled = true; out.innerHTML = '<div class="warn">Getgabs ko bhej rahe hain…</div>';
-      DB.rpc('wa_test', { p_mobile: m, p_template: $('#gTpl').value }).then(function (r) {
-        var n = 0, sent = '<details class="adv"><summary>Getgabs ko bheja gaya request</summary><pre class="code" style="white-space:pre-wrap">' + esc(JSON.stringify(r.body, null, 2)) + '</pre></details>';
-        (function poll() {
-          DB.rpc('wa_test_result', { p_req: r.req_id }).then(function (x) {
-            if (!x.done) {
-              if (++n > 20) { b.disabled = false; out.innerHTML = '<div class="warn">Getgabs se 40 sec mein jawab nahi aaya. URL sahi hai? Thodi der baad dobara Test karo.</div>' + sent; return; }
-              out.innerHTML = '<div class="warn">Jawab ka intezaar… (' + n * 2 + ' sec)</div>' + sent; setTimeout(poll, 2000); return;
-            }
-            b.disabled = false;
-            var ok = x.status >= 200 && x.status < 300 && !/"(status|success)"\s*:\s*(false|"false"|"error"|"failed"|0)/i.test(x.content || '') && !/"error"\s*:\s*(true|\{|"[^"]+")/i.test(x.content || '');
-            out.innerHTML = '<div class="' + (ok ? 'info' : 'warn') + '"><b>' + (ok ? '✓ Getgabs ne accept kiya (HTTP ' + x.status + ').' : '✗ Getgabs ne mana kiya' + (x.status ? ' (HTTP ' + x.status + ')' : '') + '.') + '</b> ' +
-              (ok ? 'Phone par WhatsApp check karo. Aa gaya to "Getgabs API chalu karo" dabao.' : 'Neeche Getgabs ka jawab padho — aksar template naam, language code, URL ya variables ki ginti galat hoti hai.') + '</div>' +
-              '<label class="lbl mt">Getgabs ka jawab</label><pre class="code" style="white-space:pre-wrap">' + esc(x.content || x.error || '(khaali)') + '</pre>' + sent;
-          }).catch(function (e) { b.disabled = false; out.innerHTML = '<div class="warn">' + esc(errMsg(e)) + '</div>'; });
-        })();
-      }).catch(function (e) { b.disabled = false; out.innerHTML = '<div class="warn">' + esc(errMsg(e)) + '</div>'; });
     };
   }
 
