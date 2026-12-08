@@ -1348,6 +1348,11 @@
   function waRowBody(t, r, ro) {
     var cur = t.wa_params && t.wa_params.length ? t.wa_params : (WA_SAMPLE[t.key] || [0, ['name']])[1];
     if (!r) return '';
+    if (!r.body) {
+      var n = t.wa_params ? t.wa_params.length : cur.length, list = ''; for (var j = 1; j <= n; j++) list += waVarSel(j, cur[j - 1] || 'name', ro);
+      return '<div class="muted" style="font-size:12.5px">' + esc([r.lang, r.category].filter(Boolean).join(' • ')) + '</div><div class="info" style="font-size:12.5px">Getgabs list mein template ka text nahi aata. Getgabs mein ye template kholke dekho usme kitne <b>{{1}}, {{2}}…</b> hain — yahan utne hi variable rakho (0 bhi ho sakte hain).</div>' +
+        '<div class="wvars">' + list + (ro ? '' : '<button type="button" class="btn sm" data-vadd>+ variable</button>' + (n ? '<button type="button" class="btn sm ghost" data-vdel>− hatao</button>' : '')) + '</div>';
+    }
     var vs = ''; for (var i = 1; i <= r.vars; i++) vs += waVarSel(i, cur[i - 1] || WA_KEYS[Math.min(i - 1, WA_KEYS.length - 1)][0], ro);
     return '<div class="wabub">' + (r.header ? '<div class="muted" style="font-size:12px">' + esc(r.header) + '</div>' : '') + waFillVars(r.body) + (r.buttons.length ? '<div class="wbtns">' + r.buttons.map(function (b) { return '<span>' + esc(b) + '</span>'; }).join('') + '</div>' : '') + '</div>' +
       (r.vars ? '<div class="wvars">' + vs + '</div>' : '<div class="muted" style="font-size:12.5px">Is template mein koi variable nahi hai.</div>') +
@@ -1394,12 +1399,17 @@
       if (sel) sel.onchange = function () {
         var r = remote.filter(function (x) { return x.name === sel.value; })[0];
         $('.mrb', row).innerHTML = waRowBody(Object.assign({}, t, { wa_params: null }), r, false);
-        $$('.wvar', row).forEach(function (s) { s.onchange = save; });
-        save.call(sel);
+        bindVars(); save.call(sel);
       };
+      function bindVars() {
+        $$('.wvar', row).forEach(function (s) { s.onchange = save; });
+        var ad = $('[data-vadd]', row), dl = $('[data-vdel]', row), r0 = function () { return remote.filter(function (x) { return x.name === (sel ? sel.value : ''); })[0]; };
+        if (ad) ad.onclick = function () { var ps = $$('.wvar', row).map(function (s) { return s.value; }); ps.push(WA_KEYS[Math.min(ps.length, WA_KEYS.length - 1)][0]); $('.mrb', row).innerHTML = waRowBody(Object.assign({}, t, { wa_params: ps }), r0(), false); bindVars(); save(); };
+        if (dl) dl.onclick = function () { var ps = $$('.wvar', row).map(function (s) { return s.value; }); ps.pop(); $('.mrb', row).innerHTML = waRowBody(Object.assign({}, t, { wa_params: ps }), r0(), false); bindVars(); save(); };
+      }
       var nm = $('.wan', row); if (nm) nm.onchange = save;
       $('.waa', row).onchange = save;
-      $$('.wvar', row).forEach(function (s) { s.onchange = save; });
+      bindVars();
     });
   }
   function setWhatsapp() {
@@ -1458,9 +1468,9 @@
         '<textarea class="inp mono" id="gBody" rows="16"' + (ro ? ' disabled' : '') + '>' + esc(cfg.body_tpl || cfg.default_body) + '</textarea><div class="mt" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="gBodyDef"' + (ro ? ' disabled' : '') + '>Default body wapas lao</button></div>' +
         '<label class="lbl mt">Extra headers (JSON)</label><input class="inp mono" id="gHdr" value="' + esc(JSON.stringify(cfg.headers || {})) + '"' + (ro ? ' disabled' : '') + '></details>' +
         '<button class="btn pri mt" id="gSave"' + (ro ? ' disabled' : '') + '>Save</button>') +
-      step(2, 'Getgabs ke templates yahan laao', '<p>Neeche button dabao — Getgabs mein jo bhi templates bane hain (flows wale bhi) sab yahan aa jayenge. Phir har CRM message ke liye apna Getgabs template chuno.</p>' +
-        '<div class="frow"><div class="fld"><label>Templates list URL</label><input class="inp" id="gTplUrl" value="' + esc(cfg.tpl_url || '') + '" placeholder="https://app.getgabs.com/…"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs docs › <b>Template Management</b> › templates ki list wala URL. Session token (Bearer) CRM khud API key se le leta hai.</div></div>' +
-        '<div class="fld"><label>Method</label><select class="inp" id="gTplM"' + (ro ? ' disabled' : '') + '><option' + (cfg.tpl_method !== 'POST' ? ' selected' : '') + '>GET</option><option' + (cfg.tpl_method === 'POST' ? ' selected' : '') + '>POST</option></select><div class="hint">Docs mein jo likha ho</div></div></div>' +
+      step(2, 'Getgabs ke templates yahan laao', '<p>API key save karke neeche button dabao — Getgabs mein jo bhi templates bane hain (flows wale bhi) sab yahan aa jayenge. Phir har CRM message ke liye apna Getgabs template chuno.</p>' +
+        '<details class="adv"><summary>Templates list API (pehle se bhara hai)</summary><div class="frow mt"><div class="fld"><label>Fetch All Templates URL</label><input class="inp mono" id="gTplUrl" value="' + esc(cfg.tpl_url || 'https://app.getgabs.com/partners/api/template/fetchAll') + '"' + (ro ? ' disabled' : '') + '><div class="hint">Getgabs docs › Template Management › Fetch All Templates. Session token CRM khud API key se leta hai.</div></div>' +
+        '<div class="fld"><label>Method</label><select class="inp" id="gTplM"' + (ro ? ' disabled' : '') + '><option' + (cfg.tpl_method === 'GET' ? ' selected' : '') + '>GET</option><option' + (cfg.tpl_method !== 'GET' ? ' selected' : '') + '>POST</option></select></div></div></details>' +
         '<button class="btn pri" id="gFetch"' + (ro ? ' disabled' : '') + '>' + ic('download') + 'Getgabs se templates laao</button>' + (cfg.remote_at ? ' <span class="muted">Aakhri baar: ' + esc(ago(cfg.remote_at)) + ' • ' + (cfg.remote_templates || []).length + ' templates</span>' : '') + '<div id="gFetchOut" class="mt"></div>' +
         '<div id="gMap" class="mt">' + waMapHtml(tpl, cfg.remote_templates || [], ro) + '</div>') +
       step(3, 'Test karo', '<p>Apna number daalo aur template chuno. Ye turant Getgabs API ko bhejega aur Getgabs ka asli jawab neeche dikhayega.</p><div class="frow" style="align-items:end"><div class="fld"><label>Mobile</label><input class="inp" id="gMob" inputmode="numeric" placeholder="10 digit"></div><div class="fld"><label>Template</label><select class="inp" id="gTpl">' + (function () { var f = (tpl.filter(function (t) { return t.wa_name; })[0] || {}).key; return tpl.map(function (t) { return '<option value="' + esc(t.key) + '"' + (t.key === f ? ' selected' : '') + '>' + esc(t.name) + (t.wa_name ? '' : ' (naam baaki)') + '</option>'; }).join(''); })() + '</select></div></div><button class="btn pri" id="gTest"' + (ro ? ' disabled' : '') + '>' + ic('wa') + 'Test bhejo</button><div id="gTestOut" class="mt"></div>') +

@@ -215,7 +215,7 @@
       create_my_clinic: function () { return S.clinics[0].id; },
       wa_config_get: function () { var w = S.wa || {}; return { provider: w.provider || 'sheet', api_url: w.api_url || 'https://app.getgabs.com/whatsappbusiness/send-templated-message', sender: w.sender || null, campaign_id: w.campaign_id || null, lang: w.lang || 'en', body_tpl: w.body_tpl || WA_DEF, default_body: WA_DEF, headers: w.headers || { 'Content-Type': 'application/json' }, has_key: !!w.api_key, key_hint: w.api_key ? '••••' + w.api_key.slice(-4) : null, tpl_url: w.tpl_url || null, tpl_method: w.tpl_method || 'GET', remote_templates: w.remote_templates || [], remote_at: w.remote_at || null }; },
       wa_config_save: function (a) { var w = S.wa = S.wa || {}, p = a.p || {}; Object.keys(p).forEach(function (k) { if (k !== 'api_key' || p[k]) w[k] = p[k]; }); if (p.remote_templates) w.remote_at = now(); return RPC.wa_config_get(); },
-      wa_fetch_templates: function () { var w = S.wa || {}; if (!w.api_key) throw new Error('Pehle Getgabs API key save karein'); if (!w.tpl_url) throw new Error('Pehle "Templates list URL" save karein'); S.waFetchAt = Date.now(); return 77; },
+      wa_fetch_templates: function () { var w = S.wa || {}; if (!w.api_key) throw new Error('Pehle Getgabs API key save karein'); S.waFetchAt = Date.now(); return 77; },
       wa_fetch_result: function () {
         if (Date.now() - S.waFetchAt < 1500) return { done: false, stage: 'token' };
         var T = function (n, st, lang, cat, body, btns, hdr) { var c = [{ type: 'BODY', text: body }]; if (hdr) c.unshift({ type: 'HEADER', format: hdr }); if (btns) c.push({ type: 'BUTTONS', buttons: btns.map(function (b) { return { type: 'QUICK_REPLY', text: b }; }) }); return { name: n, status: st, language: lang, category: cat, components: c }; };
@@ -225,7 +225,8 @@
           T('patidar_followup', 'APPROVED', 'hi', 'UTILITY', '{{1}} ji, kal aapka follow-up checkup hai. Time confirm karne ke liye button dabayein.', ['Haan, aaunga', 'Date badlo']),
           T('lead_welcome_flow', 'APPROVED', 'en', 'MARKETING', 'Hi {{1}}! Thanks for contacting Dr. A K Patidar Clinic. Tap below to book your consultation.', ['Book appointment']),
           T('missed_appointment', 'APPROVED', 'hi', 'UTILITY', '{{1}} ji, aaj aap appointment par nahi aa paaye. Naya time book karne ke liye reply karein.'),
-          T('health_camp_offer', 'PENDING', 'hi', 'MARKETING', 'Free health camp is Ravivar! {{1}}', null, 'IMAGE')] }) };
+          T('health_camp_offer', 'PENDING', 'hi', 'MARKETING', 'Free health camp is Ravivar! {{1}}', null, 'IMAGE'),
+          { template_name: 'order_confirmation', template_id: '1234567890', language: 'en_US', category: 'MARKETING' }] }) };
       },
       wa_test: function (a) { var w = S.wa || {}; if (!w.api_url || !w.api_key) throw new Error('Pehle API URL aur API key save karein'); var t = S.templates.filter(function (x) { return x.key === a.p_template; })[0]; if (!t.wa_name) throw new Error('Is template ka Getgabs template naam bharein'); S.waReq = (S.waReq || 0) + 1; S.waAt = Date.now(); return { req_id: S.waReq, body: { api_key: '••••' + w.api_key.slice(-4), to: '91' + norm(a.p_mobile), type: 'template', template: { name: t.wa_name, language: { code: w.lang || 'en' } } } }; },
       wa_test_result: function () { return Date.now() - S.waAt < 3000 ? { done: false } : { done: true, status: 200, content: '{"status":true,"message":"Demo: message queued"}' }; },
